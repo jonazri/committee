@@ -1,4 +1,4 @@
-// Hermetic checks of workflow dispatch, its emitted Gemini retry commands, and lens assignment.
+// Hermetic checks of workflow dispatch, its emitted Gemini retry and Grok commands, and lens assignment.
 // Run with: node scripts/reviewer-model-smoke.cjs (no provider calls).
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -90,6 +90,7 @@ fi
       assert.match(calls['review:Kiro'].prompt, /--model claude-opus-5\.5/);
       assert.match(calls['review:Gemini'].prompt, /'gemini-4-neon-high'/);
       assert.equal(calls['review:Gemini-Pro'], undefined, 'single Gemini slot');
+      assert.match(calls['review:Grok'].prompt, /-m grok-4\.7 --reasoning-effort high/);
     }
   }
   const neon = 'gemini-4-neon-high', hydrogen = 'gemini-4-hydrogen-high';
@@ -102,8 +103,47 @@ fi
   let lensCalls = await dispatch({ projectRoot: lensRoot, adjudicationsPath });
   assert.match(lensCalls['review:Gemini'].prompt, LENS);
   assert.doesNotMatch(lensCalls['review:Claude'].prompt, LENS);
+  for (const name of ['Kiro', 'Grok']) assert.doesNotMatch(lensCalls[`review:${name}`].prompt, LENS);
   lensCalls = await dispatch({ projectRoot: lensRoot, adjudicationsPath, enabledReviewers: ['claude', 'codex'] });
   assert.match(lensCalls['review:Claude'].prompt, LENS);
-  console.log('PASS: model pins, defaults, scope/trust dispatch, executable Gemini retry routing, and lens carrier');
+
+  const grokBin = path.join(scratch, 'bin'), grokArgvFile = path.join(scratch, 'grok-argv');
+  fs.mkdirSync(grokBin);
+  fs.writeFileSync(path.join(grokBin, 'grok'), `#!/usr/bin/env bash
+printf '%s\\0' "$@" > "$GROK_ARGV"
+printf 'grok review\\n'
+`, { mode: 0o755 });
+  async function grokArgv(overrides) {
+    const calls = await dispatch(overrides);
+    const cmd = calls['review:Grok'].prompt.split('\n').map(line => line.trim()).find(line => line.startsWith('cd '));
+    const result = spawnSync('bash', ['-c', cmd], {
+      encoding: 'utf8', env: { ...process.env, PATH: `${grokBin}:${process.env.PATH}`, GROK_ARGV: grokArgvFile },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(fs.readFileSync(path.join(sessionDir, 'grok.md'), 'utf8'), /grok review/);
+    return fs.readFileSync(grokArgvFile, 'utf8').split('\0').slice(0, -1);
+  }
+  const flag = (argv, name) => argv[argv.indexOf(name) + 1];
+  for (const trust of ['auto', 'read-only']) {
+    const argv = await grokArgv({ trust });
+    assert.equal(argv[0], '-p');
+    assert(argv[1].startsWith(`Read '${path.join(sessionDir, 'diff.txt')}'`), argv[1]);
+    assert.match(argv[1], /REVIEWER, not an implementer/);
+    assert.equal(flag(argv, '-m'), 'grok-4.7');
+    assert.equal(flag(argv, '--reasoning-effort'), 'high');
+    assert.equal(flag(argv, '--tools'), 'read_file,grep,list_dir');
+    assert.equal(flag(argv, '--sandbox'), 'read-only');
+    const denied = argv.filter((arg, i) => argv[i - 1] === '--deny');
+    assert.deepEqual(denied, ['MCPTool', 'Bash', 'Edit', 'Write', 'WebFetch']);
+    for (const arg of ['--disable-web-search', '--no-subagents', '--no-memory']) assert(argv.includes(arg), arg);
+    assert(!argv.includes('--always-approve') && !argv.includes('--allow'));
+  }
+  let argv = await grokArgv({ grokModel: 'grok-4.6', grokEffort: 'xhigh' });
+  assert.equal(flag(argv, '-m'), 'grok-4.6');
+  assert.equal(flag(argv, '--reasoning-effort'), 'xhigh');
+  argv = await grokArgv({ grokModel: '$(touch PWN)', grokEffort: 'High' });
+  assert.equal(flag(argv, '-m'), 'grok-4.7');
+  assert.equal(flag(argv, '--reasoning-effort'), 'high');
+  console.log('PASS: model pins, defaults, scope/trust dispatch, executable Gemini retry routing, lens carrier, and Grok lockdown argv');
 })().catch(error => { console.error(error); process.exitCode = 1; })
   .finally(() => fs.rmSync(scratch, { recursive: true, force: true }));

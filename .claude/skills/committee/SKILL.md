@@ -5,7 +5,7 @@ description: Run parallel code reviews from Claude, Codex, Kiro, and Gemini, ver
 
 # Committee Code Review
 
-Run a multi-perspective code review using four AI reviewers in parallel. The skill resolves scope, precomputes the diff, and dispatches the `committee-review` workflow (which runs all four reviewers and a per-reviewer verifier for each), then evaluates and displays the synthesized report.
+Run a multi-perspective code review using five AI reviewers in parallel. The skill resolves scope, precomputes the diff, and dispatches the `committee-review` workflow (which runs all five reviewers and a per-reviewer verifier for each), then evaluates and displays the synthesized report.
 
 <no_implementation>
 The committee report is advisory. After presenting it, WAIT. Do NOT say "let me fix these," do not edit files, do not act on findings without the user's explicit go-ahead. The user drives what happens next.
@@ -42,14 +42,16 @@ Parse the user's argument (if any) into one of these scopes:
 - **Operator model overrides** (all optional; absent = committee default; none go to `prepare.sh`). Parse each and pass it through to the workflow `args` under the named key. The workflow sanitizes model ids to `[A-Za-z0-9._-]`, effort levels to lowercase letters only (they are enums, e.g. `low|medium|high|xhigh|max`; Codex also accepts `ultra`), and the verifier model to `opus|sonnet|haiku` (it is always a Claude agent) — anything invalid silently falls back to the default rather than erroring.
   - `--codex-model=<id>` → `codexModel` (e.g. `gpt-6.2-sol`; default: `gpt-6.3-astra`)
   - `--kiro-model=<id>` → `kiroModel` (default `claude-opus-5.5`, from `kiro-cli chat --list-models`; passed to `kiro-cli chat --model`)
+  - `--grok-model=<id>` → `grokModel` (default `grok-4.7`, from `grok models`; passed to `grok -m`)
+  - `--grok-effort=<level>` → `grokEffort` (`low|medium|high|xhigh`; default `high`; passed to `grok --reasoning-effort`)
   - `--codex-effort=<level>` → `codexEffort` (lowercase, e.g. `xhigh`; default `high`)
   - `--gemini-model=<id>` → `geminiModel` (an `agy` model id; default `gemini-4-neon-high`, listed in the agy 1.6.0 catalog on 2026-12-17. At the default pin a single Neon→Hydrogen retry to `gemini-4-hydrogen-high` fires on failure; an explicit override suppresses it. No `--effort` is passed: tiered ids encode their tier, and the helper retries once if agy rejects or requires an effort argument. Re-run the active-model canaries in `scripts/agy-smoke-test.sh` after every agy upgrade: a catalog listing alone has historically hidden model drift.)
   - `--verifier-model=opus|sonnet|haiku` → `verifierModel` (default `sonnet`)
-  - `--reviewers=<csv>` → `enabledReviewers` (a `,`-separated allowlist from `claude,codex,kiro,gemini,fable`; runs ONLY those. Split on `,`, lowercase each, pass as a JSON array. Absent = the four defaults. `fable` is a 5th OPT-IN reviewer — a second Claude-family voice on the Fable model reusing the Claude reviewer lens; it joins only when named here, so the canonical 4-reviewer panel is unchanged for everyone else.)
+  - `--reviewers=<csv>` → `enabledReviewers` (a `,`-separated allowlist from `claude,codex,kiro,gemini,grok,fable`; runs ONLY those. Split on `,`, lowercase each, pass as a JSON array. Absent = the five defaults. `fable` is a 6th OPT-IN reviewer — a second Claude-family voice on the Fable model reusing the Claude reviewer lens; it joins only when named here, so the canonical 5-reviewer panel is unchanged for everyone else.)
   - `--fable-model=<id>` → `fableModel` (model for the opt-in Fable reviewer; default `fable`)
   - `--adjudications=<path>` → `adjudicationsPath` (single path token, argv-safe like `--plan`. A prior-adjudications context file — REFUTED/SETTLED/ACCEPTED-RISK items with evidence plus recently-edited regions. Primarily passed by `committee-loop`, which distills it from its decision ledger each round; the workflow injects it into every reviewer AND verifier prompt with a "re-raise only with NEW evidence" rule, and assigns one reviewer — Gemini when enabled, else Claude — an anti-recency coverage lens that hunts latent issues in NOT-recently-edited content. Constraints the workflow enforces (invalid → dropped with a logged warning): absolute path INSIDE the reviewed repo, charset `[A-Za-z0-9._/-]`, no `..` segments. Two carve-outs it logs rather than hides: on auto-trust commit/branch/uncommitted scopes the native `codex review` subcommand takes no prompt, so Codex misses the digest; a `--reviewers` subset excluding both gemini and claude runs without the lens.)
 
-  Operator-configurable effort is available for `--codex-effort` (Codex) and, in committee-loop, the inner-agent's spawn `--effort`. Gemini effort is selected through the tiered model id (e.g. `-flash-high` vs `-flash-low`), not a separate flag. The in-workflow Claude reviewer / verifier expose no per-agent effort knob. These are primarily driven by `committee-loop`'s operator model-override config (`.committee-loop-models.json`); a human can also pass them to a one-shot `/committee`.
+  Operator-configurable effort is available for `--codex-effort` (Codex), `--grok-effort` (Grok) and, in committee-loop, the inner-agent's spawn `--effort`. Gemini effort is selected through the tiered model id (e.g. `-flash-high` vs `-flash-low`), not a separate flag. The in-workflow Claude reviewer / verifier expose no per-agent effort knob. These are primarily driven by `committee-loop`'s operator model-override config (`.committee-loop-models.json`); a human can also pass them to a one-shot `/committee`.
 
 - `--trust=<level>` (one of `auto`, `read-only`) pre-selects the trust level for CLI reviewers, skipping the interactive trust dialog below. Used by `committee-loop` to avoid blocking on the dialog in unattended `--dangerously-skip-permissions` sessions. Do NOT include in the `prepare.sh` invocation.
 
@@ -123,7 +125,7 @@ Parse the manifest to pull: `SESSION_DIR`, `PROJECT_ROOT`, `SCOPE_TYPE`, `SCOPE_
 
 Before dispatching reviewers, tell the user the review has started and give a duration estimate:
 
-> Starting committee review of <SCOPE_DESCRIPTION>. Running 4 reviewers in parallel — expect 8–10 minutes for the full report. I'll display it when complete.
+> Starting committee review of <SCOPE_DESCRIPTION>. Running 5 reviewers in parallel — expect 8–10 minutes for the full report. I'll display it when complete.
 
 A single commit is ~5–8 min; a large sha_range is ~8–10 min.
 
@@ -150,10 +152,10 @@ This changes nothing about the review itself — it is purely a status line.
 If `--trust=<level>` was parsed above, use that value directly and skip the interactive dialog.
 
 Otherwise, call the `AskUserQuestion` tool with:
-- **Question:** `What access level should the CLI reviewers (Gemini, Codex) have? (Gemini and Kiro can never write or run shell in either mode — this choice only affects Gemini's network access and Codex's sandbox.)`
+- **Question:** `What access level should the CLI reviewers (Gemini, Codex) have? (Gemini, Kiro and Grok can never write or run shell in either mode — this choice only affects Gemini's network access and Codex's sandbox.)`
 - **Header:** `Trust level`
 - **Option 1** — `Read-only (Recommended)` — `Safest; use for untrusted code. Gemini (agy) runs under a per-run-HOME permissions.allow/deny lockdown — repo reads explicitly allowed, but writes, shell, AND URL/network fetch denied (fail-closed); Kiro is fs-read-only; Codex runs '--sandbox read-only'. Not exfil-safe: agy's reads are not filesystem-confined, so a prompt-injected diff could read local files and echo them into the review output (accepted risk).`
-- **Option 2** — `Auto Mode` — `For TRUSTED content only. Relaxes the lockdown: Gemini (agy) may additionally use the network/web, and Codex follows your codex config's sandbox (which can allow writes if you widened it). Gemini and Kiro STILL cannot write to or run commands in your repo — writes/shell are denied in BOTH modes. The Claude reviewer inherits the parent session's auto-mode classifier either way.`
+- **Option 2** — `Auto Mode` — `For TRUSTED content only. Relaxes the lockdown: Gemini (agy) may additionally use the network/web, and Codex follows your codex config's sandbox (which can allow writes if you widened it). Gemini, Kiro and Grok STILL cannot write to or run commands in your repo — writes/shell are denied in BOTH modes. The Claude reviewer inherits the parent session's auto-mode classifier either way.`
 
 **Note for plan scope:** if the scope is `plan` (`--plan`/`--spec`), the workflow forces read-only regardless of the answer here. (As of 2026-06-23 no reviewer can write or execute in either mode anyway; forcing read-only for a plan additionally denies the network/URL exfil channel — the safest posture for untrusted imperative content.) You may still present the dialog (harmless), or just tell the user plan reviews always run read-only. The same applies when the manifest has `NO_GIT=1`: the workflow forces read-only for any review outside a git repo.
 
@@ -174,7 +176,7 @@ If a required path is missing or unreadable, abort cleanly:
 
 ### Build args and invoke the workflow
 
-The `committee-review` workflow owns all four reviewers (Claude as a built-in `general-purpose` agent filled from `$PROMPTS_DIR/reviewers/claude.md`, the Codex/Kiro CLIs, plus the Gemini reviewer — which runs via the `agy` (Antigravity) CLI, NOT the legacy `gemini` binary), runs a verifier agent per reviewer, and returns a structured result. The skill no longer dispatches Claude or any reviewer subagent itself, and it no longer fills the Claude template or picks the review lens — the workflow does that internally per `scopeType` (its `lensFor`/`focusAreas`).
+The `committee-review` workflow owns all five reviewers (Claude as a built-in `general-purpose` agent filled from `$PROMPTS_DIR/reviewers/claude.md`, the Codex/Kiro/Grok CLIs, plus the Gemini reviewer — which runs via the `agy` (Antigravity) CLI, NOT the legacy `gemini` binary), runs a verifier agent per reviewer, and returns a structured result. The skill no longer dispatches Claude or any reviewer subagent itself, and it no longer fills the Claude template or picks the review lens — the workflow does that internally per `scopeType` (its `lensFor`/`focusAreas`).
 
 Invoke the `Workflow` tool by **`scriptPath`, not `name`**. The skill can be available through shared `skills/` even when the active `CLAUDE_CONFIG_DIR` has no `workflows/` registration (common with cus account slots). The installed symlink under `~/.claude/workflows/` does not establish that another config dir or an already-running session knows the name. Do not probe `name: "committee-review"` or `name: "committee-review.js"` first.
 
@@ -194,12 +196,12 @@ Always use prepare.sh's copy of the install-resolved script, never a like-named 
   diffPath: "<SESSION_DIR>/diff.txt", diffStatPath: "<SESSION_DIR>/diff_stat.txt",
   staticPath: "<SESSION_DIR>/static.txt",
   trust, reviewerModel, noGit,
-  codexModel, codexEffort, kiroModel, geminiModel, verifierModel, enabledReviewers,
+  codexModel, codexEffort, kiroModel, grokModel, grokEffort, geminiModel, verifierModel, enabledReviewers,
   fableModel, adjudicationsPath
 }
 ```
 
-Substitute manifest values: `scopeType`=SCOPE_TYPE, `scopeDescription`=SCOPE_DESCRIPTION, `projectRoot`=PROJECT_ROOT, `promptsDir`=$PROMPTS_DIR (the install-resolved dir — the workflow loads every reviewer/verifier template from here, never from the repo under review), `sessionDir`=$SESSION_DIR, `baseSha`=BASE_SHA, `headSha`=HEAD_SHA, `commitSha`=COMMIT_SHA, `baseBranch`=BASE_BRANCH, `headBranch`=HEAD_BRANCH, `prNumber`=PR_NUMBER, `prBaseRef`=PR_BASE_REF, `specPath`=SPEC_PATH, `trust`=the recorded trust level, `reviewerModel`=the parsed `--reviewer-model` (omit if absent), `noGit`=`true` when the manifest has `NO_GIT=1` (omit otherwise). The operator-override keys (`codexModel`/`codexEffort`/`kiroModel`/`geminiModel`/`verifierModel`/`enabledReviewers`/`fableModel`/`adjudicationsPath`) come from the flags above — **omit any that weren't passed** (do NOT send empty strings; the workflow treats an omitted key as "use the default"). `enabledReviewers` is a JSON array of lowercase names. Omit fields you don't have (e.g. `prNumber`/`prBaseRef`/`baseBranch` outside their scopes). The workflow defaults absent SHAs to `none` and `commitSha` to `N/A`, sanitizes every override to `[A-Za-z0-9._-]` (dropping invalid ones), and accepts `args` whether the harness delivers it as an object or a JSON string.
+Substitute manifest values: `scopeType`=SCOPE_TYPE, `scopeDescription`=SCOPE_DESCRIPTION, `projectRoot`=PROJECT_ROOT, `promptsDir`=$PROMPTS_DIR (the install-resolved dir — the workflow loads every reviewer/verifier template from here, never from the repo under review), `sessionDir`=$SESSION_DIR, `baseSha`=BASE_SHA, `headSha`=HEAD_SHA, `commitSha`=COMMIT_SHA, `baseBranch`=BASE_BRANCH, `headBranch`=HEAD_BRANCH, `prNumber`=PR_NUMBER, `prBaseRef`=PR_BASE_REF, `specPath`=SPEC_PATH, `trust`=the recorded trust level, `reviewerModel`=the parsed `--reviewer-model` (omit if absent), `noGit`=`true` when the manifest has `NO_GIT=1` (omit otherwise). The operator-override keys (`codexModel`/`codexEffort`/`kiroModel`/`grokModel`/`grokEffort`/`geminiModel`/`verifierModel`/`enabledReviewers`/`fableModel`/`adjudicationsPath`) come from the flags above — **omit any that weren't passed** (do NOT send empty strings; the workflow treats an omitted key as "use the default"). `enabledReviewers` is a JSON array of lowercase names. Omit fields you don't have (e.g. `prNumber`/`prBaseRef`/`baseBranch` outside their scopes). The workflow defaults absent SHAs to `none` and `commitSha` to `N/A`, sanitizes every override to `[A-Za-z0-9._-]` (dropping invalid ones), and accepts `args` whether the harness delivers it as an object or a JSON string.
 
 ## Failure modes
 
@@ -213,9 +215,9 @@ All pre-launch dispatch routes were rejected, or the run is confirmed terminal w
 
 ## Evaluate and display
 
-The workflow returns `{ quorum, degraded, perReviewer: [{reviewer, ran_ok, note?, verified:[{title,severity,verdict,evidence,file?,detail?}]}] }`. `quorum` is the count of reviewers that ran (0–4); `degraded` is `quorum < 2`. Two extra shapes occur on degraded paths: a reviewer that ran clean has `verified:[]` (still counted in quorum); a reviewer whose verifier crashed has `verified:[]` plus a non-empty `findings:[…]` and a `note`.
+The workflow returns `{ quorum, degraded, perReviewer: [{reviewer, ran_ok, note?, verified:[{title,severity,verdict,evidence,file?,detail?}]}] }`. `quorum` is the count of reviewers that ran (0–5); `degraded` is `quorum < 2`. Two extra shapes occur on degraded paths: a reviewer that ran clean has `verified:[]` (still counted in quorum); a reviewer whose verifier crashed has `verified:[]` plus a non-empty `findings:[…]` and a `note`.
 
-1. If `degraded` is true (`quorum < 2`), present the degraded-quorum ABORT message — "Only N of 4 reviewers completed successfully. Minimum quorum is 2." — listing which reviewers failed (each `ran_ok:false` entry's `reviewer` + `note`), then go to **Cleanup**. No synthesis.
+1. If `degraded` is true (`quorum < 2`), present the degraded-quorum ABORT message — "Only N of 5 reviewers completed successfully. Minimum quorum is 2." — listing which reviewers failed (each `ran_ok:false` entry's `reviewer` + `note`), then go to **Cleanup**. No synthesis.
 2. Otherwise invoke `superpowers:receiving-code-review` over the confirmed findings, then synthesize the **Critical/Important/Minor** report in the existing report format: dedup the same finding raised by multiple reviewers into one entry with multiple attributions; surface contradictions and refuted/unverifiable items; annotate any finding you judge technically unsound. **Verifier-failure fallback:** if a `perReviewer` entry has an empty `verified` array but a non-empty `findings` array plus a `note` indicating the verifier failed, surface those `findings` tagged `[Unverified]` rather than dropping them — the reviewer ran, only its verifier crashed.
 3. Present the report. Then STOP (see `<no_implementation>` at top).
 
