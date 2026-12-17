@@ -1,8 +1,8 @@
 export const meta = {
   name: 'committee-review',
-  description: 'Committee multi-reviewer code review: Claude + Codex/Kiro/Gemini in parallel, per-reviewer verify, structured return',
+  description: 'Committee multi-reviewer code review: Claude + Codex/Kiro/Gemini/Grok in parallel, per-reviewer verify, structured return',
   phases: [
-    { title: 'Review', detail: 'Claude + Codex/Kiro/Gemini in parallel' },
+    { title: 'Review', detail: 'Claude + Codex/Kiro/Gemini/Grok in parallel' },
     { title: 'Verify', detail: 'per-reviewer claim verification' },
   ],
 }
@@ -18,8 +18,8 @@ const a = (() => {
 // Plan scope is ALWAYS read-only, overriding the requested trust (a `--spec` is a supplementary
 // flag on the same `--plan` invocation — there is no separate 'spec' scopeType): the reviewed artifact
 // is a document of imperative steps addressed to an implementing agent. As of 2026-06-23, NEITHER trust
-// mode lets a reviewer write or run shell — agy AND Kiro run locked-down in BOTH modes (agy-review.sh's
-// per-mode deny list; Kiro always --trust-tools=fs_read), so "execute the plan" is structurally blocked
+// mode lets a reviewer write or run shell — agy, Kiro AND Grok run locked-down in BOTH modes (agy-review.sh's
+// per-mode deny list; Kiro always --trust-tools=fs_read; grok-review.sh), so "execute the plan" is structurally blocked
 // regardless of trust. Forcing read-only here ADDITIONALLY denies the network/URL exfil tools — the
 // safest posture for untrusted imperative content. (A Gemini reviewer once scaffolded and committed a
 // plan's build steps into the worktree, 2026-06-11; the auto-mode write hole that enabled it — agy's
@@ -66,8 +66,8 @@ if (!a.sessionDir || !a.promptsDir || !a.projectRoot) {
 // `-c`/`-m` parser sees clean values); the Gemini pins are passed as shq()'d argv tokens to
 // agy-review.sh (agyPipe → `--model "$model"` plus a compatibility-selected `--effort`), which is strictly
 // safer than raw interpolation. Operator-configurable effort is
-// only honorable where the invocation exposes it: Codex (`model_reasoning_effort`) and the
-// inner loop-agent (spawn `--effort`). The in-workflow Claude reviewer / verifier have no per-agent effort
+// only honorable where the invocation exposes it: Codex (`model_reasoning_effort`), Grok
+// (`--reasoning-effort`), and the inner loop-agent (spawn `--effort`). The in-workflow Claude reviewer / verifier have no per-agent effort
 // knob, and Gemini's effort is selected only to satisfy agy model compatibility, so only their MODEL is
 // operator-overridable here (`reviewerModel`/etc).
 const safeTok = (s, re) => (typeof s === 'string' && re.test(s) ? s : null)
@@ -78,6 +78,8 @@ const MODEL_RE = /^[A-Za-z0-9._-]+$/
 const codexEffort = safeTok(a.codexEffort, /^[a-z]+$/) || 'high'
 const codexModel = safeTok(a.codexModel, MODEL_RE) || 'gpt-6.3-astra'
 const kiroModel = safeTok(a.kiroModel, MODEL_RE) || 'claude-opus-5.5'
+const grokModel = safeTok(a.grokModel, MODEL_RE) || 'grok-4.7'
+const grokEffort = safeTok(a.grokEffort, /^[a-z]+$/) || 'high'
 const codexCfg = `-c model_reasoning_effort=${codexEffort} -c model=${codexModel}`
 const geminiModel = safeTok(a.geminiModel, MODEL_RE)             // --gemini-model override
 const geminiOverridden = !!geminiModel                            // explicit pin suppresses the Neon→Hydrogen retry
@@ -87,8 +89,8 @@ const geminiFallbackModel = 'gemini-4-hydrogen-high'
 // a charset-valid non-Claude id (e.g. gpt-6.1-sol) would pass MODEL_RE and then fail at agent()
 // dispatch time; constraining here degrades it to the default instead.
 const verifierModel = safeTok(a.verifierModel, /^(opus|sonnet|haiku)$/) || 'sonnet'
-// Reviewer subset allowlist (canonical lowercase names: claude/codex/kiro/gemini).
-// Absent or empty → all four. An allowlist that matches none is ignored (a no-reviewer run is
+// Reviewer subset allowlist (canonical lowercase names: claude/codex/kiro/gemini/grok).
+// Absent or empty → all five. An allowlist that matches none is ignored (a no-reviewer run is
 // never useful) with a logged warning.
 const enabledSet = Array.isArray(a.enabledReviewers) && a.enabledReviewers.length
   ? new Set(a.enabledReviewers.map(s => String(s).toLowerCase()))
@@ -139,7 +141,7 @@ const antiRecencyLens = adjPath ? `COVERAGE LENS (yours alone): other reviewers 
 // below — the subset filter's "filtered is never empty" reasoning rests on this list and
 // that construction staying in sync; update both together. (A future desync would not
 // crash — pipeline([]) yields quorum 0 / degraded:true — but it would silently run no one.)
-const knownReviewerNames = ['claude', 'codex', 'kiro', 'gemini', 'fable']
+const knownReviewerNames = ['claude', 'codex', 'kiro', 'gemini', 'grok', 'fable']
 const allowlistMatchesNone = !!enabledSet && !knownReviewerNames.some(n => enabledSet.has(n))
 const effectiveSet = allowlistMatchesNone ? null : enabledSet
 const enabledFor = (n) => !effectiveSet || effectiveSet.has(n)
@@ -150,7 +152,7 @@ if (antiRecencyLens && !geminiGetsLens && !claudeGetsLens) log('committee: anti-
 // Cap every reviewer/verifier agent() at 2h. A model brownout that leaves an agent neither
 // resolving nor rejecting would otherwise wedge `await pipeline()` forever; this makes it
 // reject instead, so the existing .catch() degrades that reviewer to ran_ok:false (or carries
-// its findings forward unverified). The Codex/Kiro/Gemini CLIs also have their own shorter
+// its findings forward unverified). The Codex/Kiro/Gemini/Grok CLIs also have their own shorter
 // shell `timeout`; this is the agent-level backstop above those.
 const AGENT_TIMEOUT_MS = 2 * 60 * 60 * 1000 // 2 hours
 function withTimeout(p, label) {
@@ -264,10 +266,10 @@ const styleNote = 'Artifact style: the reviewed target is written for EXECUTION 
 const codexRecover = `; cx=$?; [ "$cx" = 0 ] && [ ! -s ${shq(a.sessionDir)}/codex.md ] && [ -s ${shq(a.sessionDir)}/codex.err ] && cp ${shq(a.sessionDir)}/codex.err ${shq(a.sessionDir)}/codex.md; exit $cx`
 
 // Per-scope focus areas + false-positive caution, injected DIRECTLY into the CLI
-// reviewer's own prompt (not just the outer agent's prose) so Kiro/Gemini actually
+// reviewer's own prompt (not just the outer agent's prose) so Kiro/Gemini/Grok actually
 // receive the per-scope guidance the kiro.md/gemini.md framing would otherwise carry.
 // The Kiro embed site wraps this in dq() (safe inside its double-quoted CLI argument); the Gemini
-// site passes it via agyFraming as a single shq()'d argv token to agy-review.sh (no dq() needed).
+// site passes it via agyFraming as a single shq()'d argv token to agy-review.sh (no dq() needed); the Grok site passes it inside a single shq()'d prompt token to grok-review.sh.
 // Both stay safe even if focusAreas()/lensFor() later add a metacharacter. Carries the per-scope
 // focus areas, the reviewer-not-implementer SAFETY RULES (kiro.md/gemini.md never reach the
 // CLI subprocess otherwise), the SDK false-positive caution, and the spec/static-analysis
@@ -317,6 +319,14 @@ Run as ONE Bash invocation with run_in_background: true and wait for its task-co
 ${specNote}
 ${staticNote}
 Parse the output into findings. If it errors or returns nothing, set ran_ok=false with the reason (a \`timeout\` kill — exit 124 — is an error: do NOT parse a partial kiro.md).`
+
+// Grok runs read-only in BOTH trust modes; prompts/grok-review.sh holds the lockdown.
+const grokPrompt = `Run the Grok CLI to review.
+Run as ONE Bash invocation with run_in_background: true and wait for its task-completion notification — the foreground Bash budget caps at 600000 ms, below this reviewer's 1200 s bound, so the shell's own \`timeout 1200\` must be the operative cap:
+  timeout -k 30 1200 bash ${shq(a.promptsDir)}/grok-review.sh ${shq(grokModel)} ${shq(grokEffort)} ${shq(`Read '${a.diffPath}' (the diff; see '${a.diffStatPath}' for a file-level summary) and review it. The reviewed repository is at '${projectRoot}'; read its files by absolute path. ${cliFraming}`)} ${shq(`${a.sessionDir}/grok.md`)} ${shq(`${a.sessionDir}/grok.err`)}
+${specNote}
+${staticNote}
+Parse the output into findings. If it errors or returns nothing, set ran_ok=false with the reason from ${a.sessionDir}/grok.err (a \`timeout\` kill — exit 124 — is an error: do NOT parse a partial grok.md).`
 
 // ── Gemini reviewer via the Antigravity CLI (agy) ──────────────────────────
 // gemini-cli is deprecated for Code Assist individuals (IneligibleTierError → migrate to
@@ -400,10 +410,11 @@ const allReviewers = [
   { name: 'Codex', prompt: codexPrompt },
   { name: 'Kiro', prompt: kiroPrompt },
   { name: 'Gemini', prompt: geminiPrompt },
+  { name: 'Grok', prompt: grokPrompt },
 ]
-// Fable: OPTIONAL 5th reviewer — a second, model-diverse Anthropic (Claude-family) perspective
+// Fable: OPTIONAL 6th reviewer — a second, model-diverse Anthropic (Claude-family) perspective
 // that reuses the Claude reviewer prompt/lens but runs on the Fable model. OFF by default so the
-// canonical 4-reviewer panel is unchanged for everyone; it joins ONLY when opted in, either via
+// canonical 5-reviewer panel is unchanged for everyone; it joins ONLY when opted in, either via
 // `includeFable: true` or by naming 'fable' in the enabledReviewers allowlist. Its findings are
 // verified and synthesized generically (the verify stage + return key on rev.reviewer). It reuses
 // claudePrompt VERBATIM — deliberately the lens-free variant (the anti-recency lens is attached to

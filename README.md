@@ -1,6 +1,6 @@
 # Committee
 
-Multi-perspective code review agent for [Claude Code](https://docs.anthropic.com/en/docs/claude-code). Runs parallel code reviews from four AI reviewers, verifies claims, and synthesizes a single structured report.
+Multi-perspective code review agent for [Claude Code](https://docs.anthropic.com/en/docs/claude-code). Runs parallel code reviews from five AI reviewers, verifies claims, and synthesizes a single structured report.
 
 ## How It Works
 
@@ -8,7 +8,7 @@ Multi-perspective code review agent for [Claude Code](https://docs.anthropic.com
 /committee --base main
 ```
 
-Committee runs four reviewers in parallel inside the `committee-review` workflow:
+Committee runs five reviewers in parallel inside the `committee-review` workflow:
 
 | Reviewer | Model | Mechanism |
 |----------|-------|-----------|
@@ -16,8 +16,9 @@ Committee runs four reviewers in parallel inside the `committee-review` workflow
 | **Codex** | GPT-6.3 Astra (`gpt-6.3-astra`) | workflow agent runs `codex review` / `codex exec` |
 | **Kiro** | Claude Opus 5.5 (`claude-opus-5.5`) | workflow agent runs `kiro-cli chat` |
 | **Gemini** | Gemini 4 Neon (High) | workflow agent runs `agy -p --model gemini-4-neon-high` (Neon→Hydrogen retry at default pin) |
+| **Grok** | Grok 4.7 (`grok-4.7`, `high` effort) | workflow agent runs `grok -p` under a read-only lockdown |
 
-Model defaults checked on **2026-12-17** against the installed provider catalogs. The Gemini reviewer retries once on `gemini-4-hydrogen-high` if its default Neon call fails. Claude uses the latest `opus` alias; verifiers use `sonnet` (currently 5.5), and the optional fifth reviewer uses `fable` (currently 5.2). See [Claude aliases](https://code.claude.com/docs/en/model-config), [OpenAI models](https://developers.openai.com/api/docs/models), [Kiro models](https://kiro.dev/docs/models/available-models/), and [Antigravity models](https://antigravity.google/docs/models).
+Model defaults checked on **2026-12-17** against the installed provider catalogs. The Gemini reviewer retries once on `gemini-4-hydrogen-high` if its default Neon call fails. Claude uses the latest `opus` alias; verifiers use `sonnet` (currently 5.5), and the optional sixth reviewer uses `fable` (currently 5.2). See [Claude aliases](https://code.claude.com/docs/en/model-config), [OpenAI models](https://developers.openai.com/api/docs/models), [Kiro models](https://kiro.dev/docs/models/available-models/), [Antigravity models](https://antigravity.google/docs/models), and `grok models`.
 
 After the reviewers return, the `committee-review` workflow runs **per-reviewer verifiers** in parallel — one agent each, checking that reviewer's claims against the actual codebase — and returns a structured `{ quorum, degraded, perReviewer }` result. Then the `/committee` skill:
 1. **Synthesizes** the verified claims into a deduplicated report with severity ratings, contradiction detection, and a merge verdict
@@ -25,7 +26,7 @@ After the reviewers return, the `committee-review` workflow runs **per-reviewer 
 
 ## Prerequisites
 
-Install and authenticate the reviewer CLIs (the Gemini reviewer uses the Antigravity `agy` CLI):
+Install and authenticate the reviewer CLIs (the Gemini reviewer uses the Antigravity `agy` CLI; the Grok reviewer uses xAI's Grok Build `grok` CLI):
 
 ```bash
 # Codex (OpenAI)
@@ -39,6 +40,10 @@ kiro-cli login
 # Gemini reviewer — Google Antigravity CLI
 # Install per https://antigravity.google, then sign in:
 agy            # run once interactively to complete OAuth, then exit
+
+# Grok reviewer — xAI Grok Build CLI
+# Install per https://github.com/xai-org/grok-build, then:
+grok login
 
 # Claude — already running if you're in Claude Code
 ```
@@ -59,7 +64,7 @@ Keep the cloned repo around — the skills are symlinked into it. To update, `gi
 
 ### Windows
 
-Install from PowerShell with `.\install.ps1 [-ConfigDir <dir>,...]` (same targets and allow rule as `install.sh`; the symlinks need an elevated shell, or PowerShell 7+ with Developer Mode on). `/committee-loop` runs its detached loop inside **WSL**, because tmux has no native Windows build: invoke it from Claude Code as usual (Git Bash), and `spawn.sh` re-executes itself in WSL. Inside WSL you need `tmux`, `git`, `node`, `claude`, and the reviewer CLIs you want (`kiro-cli`, a Linux build of `codex`, `agy`), each logged in from WSL, plus this repo's `./install.sh` run inside WSL, the `ralph-loop` and `superpowers` plugins in WSL's Claude Code, and a WSL git `user.name` / `user.email`. Disable reviewers you don't have with `--models` (e.g. `{"reviewers":{"gemini":{"enabled":false}}}`). Before the first run, start `claude --dangerously-skip-permissions` once inside WSL and accept the Bypass Permissions disclaimer. Details: the "Windows (via WSL)" notes in `.claude/skills/committee-loop/SKILL.md`.
+Install from PowerShell with `.\install.ps1 [-ConfigDir <dir>,...]` (same targets and allow rule as `install.sh`; the symlinks need an elevated shell, or PowerShell 7+ with Developer Mode on). `/committee-loop` runs its detached loop inside **WSL**, because tmux has no native Windows build: invoke it from Claude Code as usual (Git Bash), and `spawn.sh` re-executes itself in WSL. Inside WSL you need `tmux`, `git`, `node`, `claude`, and the reviewer CLIs you want (`kiro-cli`, a Linux build of `codex`, `agy`, `grok`), each logged in from WSL, plus this repo's `./install.sh` run inside WSL, the `ralph-loop` and `superpowers` plugins in WSL's Claude Code, and a WSL git `user.name` / `user.email`. Disable reviewers you don't have with `--models` (e.g. `{"reviewers":{"gemini":{"enabled":false}}}`). Before the first run, start `claude --dangerously-skip-permissions` once inside WSL and accept the Bypass Permissions disclaimer. Details: the "Windows (via WSL)" notes in `.claude/skills/committee-loop/SKILL.md`.
 
 ## Usage
 
@@ -84,6 +89,7 @@ Optional cross-scope flags (combine with any scope above):
 | `--reviewer-model=<model>` | Overrides the Claude reviewer with a Claude alias or full model ID. Defaults to the latest `opus` alias. `/committee-loop` uses `sonnet` from iter-3 on for faster iterations (~3 min vs ~8 min). |
 | `--codex-model=<id>` / `--codex-effort=<level>` | Overrides GPT-6.3 Astra / `high`. |
 | `--kiro-model=<id>` | Overrides `claude-opus-5.5`. |
+| `--grok-model=<id>` / `--grok-effort=<level>` | Overrides `grok-4.7` / `high`. |
 | `--gemini-model=<id>` | Overrides the Neon reviewer; an override disables its Hydrogen retry. |
 
 ### File Review (`--files`)
@@ -103,16 +109,16 @@ Reviews an implementation plan for completeness, feasibility, task decomposition
 
 Before each run, Committee presents a trust dialog:
 
-- **Read-only** (default) — the CLI reviewers can only read. The Gemini reviewer runs `agy` under a fail-closed deny lockdown (repo reads allowed; writes, shell, **and** URL/network fetch denied), Kiro runs `--trust-tools=fs_read`, and Codex runs `--sandbox read-only`. Safer for untrusted code (but not exfil-safe — see Security Considerations).
-- **Auto Mode** (explicit opt-in, trusted content only) — relaxes the lockdown: the Gemini reviewer may additionally use the network/web, and Codex follows your `~/.codex/config.toml` sandbox (which can allow writes if you widened it). **Gemini and Kiro still cannot write to or run commands in your repo** — writes and shell are denied in *both* modes (as of 2026-06-23; `--dangerously-skip-permissions` is no longer used). The Claude reviewer inherits the parent session's auto-mode classifier in either mode.
+- **Read-only** (default) — the CLI reviewers can only read. The Gemini reviewer runs `agy` under a fail-closed deny lockdown (repo reads allowed; writes, shell, **and** URL/network fetch denied), Kiro runs `--trust-tools=fs_read`, Grok runs `grok -p` with only read tools under `--sandbox read-only`, and Codex runs `--sandbox read-only`. Safer for untrusted code (but not exfil-safe — see Security Considerations).
+- **Auto Mode** (explicit opt-in, trusted content only) — relaxes the lockdown: the Gemini reviewer may additionally use the network/web, and Codex follows your `~/.codex/config.toml` sandbox (which can allow writes if you widened it). **Gemini, Kiro and Grok still cannot write to or run commands in your repo** — writes and shell are denied in *both* modes (as of 2026-06-23; `--dangerously-skip-permissions` is no longer used). The Claude reviewer inherits the parent session's auto-mode classifier in either mode.
 
 ## Committee Loop
 
 Companion skill `/committee-loop` (v1.1) runs iterative review-and-refine cycles. Where `/committee` produces a single report for you to act on, `/committee-loop` spawns a detached Claude Code session in an isolated git worktree that:
 
 1. Runs a `simplify` pre-pass to catch obvious code-quality issues
-2. **Iteration 1 — fast mode:** dispatches Claude + Kiro + Codex in parallel (skipping Gemini); Codex runs at `high` reasoning effort (~3–5 min)
-3. **Iteration 2+ — full mode:** uses `/committee` (all 4 reviewers, including Gemini) for thorough verification
+2. **Iteration 1 — fast mode:** dispatches Claude + Kiro + Codex in parallel (skipping Gemini and Grok); Codex runs at `high` reasoning effort (~3–5 min)
+3. **Iteration 2+ — full mode:** uses `/committee` (all 5 reviewers, including Gemini and Grok) for thorough verification
 4. Per reviewer, dispatches a parallel verifier subagent that runs concrete bash probes to confirm each claim before any fix is applied
 5. Applies only Critical+Important findings that pass a quorum gate (≥2 reviewers OR single reviewer + passing verification probe); rejects unverifiable claims; defers minors to a sidecar
 6. Maintains a persistent `.committee-loop-decisions.md` ledger with verification commands and rationale for every decision — prevents thrashing because prior rejections can't be re-opened without new evidence — and feeds each round's REFUTED/SETTLED record back to every reviewer and verifier so settled items aren't re-litigated
@@ -209,7 +215,8 @@ User session
               │     ├── Claude  — general-purpose agent + bundled template
               │     ├── Codex   — agent runs codex review / codex exec
               │     ├── Kiro    — agent runs kiro-cli chat
-              │     └── Gemini  — agent runs `agy --model gemini-4-neon-high` (Neon→Hydrogen retry)
+              │     ├── Gemini  — agent runs `agy --model gemini-4-neon-high` (Neon→Hydrogen retry)
+              │     └── Grok    — agent runs `grok -p -m grok-4.7` (read-only lockdown)
               ├── Verify stage — one verifier agent per reviewer, streamed as each review completes
               └── returns { quorum, degraded, perReviewer }
                     → skill synthesizes (dedup, contradiction detection, verdict)
@@ -230,11 +237,12 @@ Key design decisions:
 | SHA range | ~8–10 min |
 | PR | ~8–10 min |
 
-Codex is the bottleneck. The workflow's Codex reviewer overrides to `model_reasoning_effort=high` (from any higher global default), typically completing in ~3–5 min, wrapped in a 540s `timeout` (600s for `--files`/`--plan` scope). The other three reviewers typically finish in 1–3 min. The minimum quorum is 2 of 4 reviewers — if Codex times out, the review proceeds with the others.
+Codex is the bottleneck. The workflow's Codex reviewer overrides to `model_reasoning_effort=high` (from any higher global default), typically completing in ~3–5 min, wrapped in a 540s `timeout` (600s for `--files`/`--plan` scope). The other reviewers typically finish in 1–3 min. The minimum quorum is 2 of 5 reviewers — if Codex times out, the review proceeds with the others.
 
 ## Security Considerations
 
 - **Reviewers cannot write or execute in either mode**: Kiro always uses `--trust-tools=fs_read` (no shell) and the Gemini reviewer runs `agy` under a fail-closed per-run-`HOME` `permissions.allow`/`permissions.deny` lockdown with **no** `--dangerously-skip-permissions`. On agy 1.1.6 the four repo-context read tools must be explicitly allowed; both modes still deny `write_file`/`edit_file`/`replace`/`command`/`run_command` (writes + shell).
+- **Grok** runs `grok -p` through `prompts/grok-review.sh`: from an empty directory outside the reviewed repo (so the repo's MCP servers, hooks and skills never load), with grok's Claude/Cursor imports and managed MCP turned off, `dontAsk` permissions, only `read_file`/`grep`/`list_dir`, deny rules for MCP calls, shell, edits, writes and web fetch, and `--sandbox read-only` (bubblewrap on Linux) — identical in both modes. Its reads are not confined either, so the same review-output exfil risk applies.
 - **Read-only mode** (default) additionally denies the network/URL exfil tools (`read_url`/`fetch`/`web_search`/`browser_action`) and runs Codex `--sandbox read-only`. Repo reads (`read_file`/`view_file`/`grep_search`/`list_dir`) are explicitly ALLOWED, so this is *safer for untrusted content*, NOT a zero-tool sandbox. **Not exfil-safe:** `agy`'s reads are not filesystem-confined, so a prompt-injected reviewer can read local files (incl. `~/.gemini` creds) and echo them into the review output (accepted risk); the network denials only close the *network* exfil channel.
 - **Auto Mode** (explicit opt-in, trusted content only): relaxes the lockdown so the Gemini reviewer may use the network and Codex follows your `~/.codex/config.toml` sandbox (Codex is the only reviewer that could write, and only if you widened that config). Because auto allows the network, a prompt-injected read could be POSTed to a URL — use only for reviewing content you trust.
 - **Gemini staged input and `@` tokens**: agy 1.1.1+ ignores stdin when `-p` also supplies a prompt, so the helper stages the fenced artifact under its per-run HOME and tells `read_file` to load it. Any `@path` in that artifact can trigger another unconfined read. In both modes writes/shell are denied, so an `@`-read can't become a write/commit; in read-only the network is denied too, so it can't be fetched to a URL (but can still be echoed into the review output — accepted risk). In auto mode the network is allowed, so an `@`-read could also be POSTed to a URL (accepted trusted-content risk).
