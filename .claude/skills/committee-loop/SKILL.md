@@ -23,7 +23,7 @@ Do NOT use when: the target needs human judgment on each finding (use `/committe
 - About to run `/ralph-loop:ralph-loop` in the current session → spawn detached via `spawn.sh` instead
 - About to edit any bash inline in SKILL.md or reproduce spawn logic by hand → call `spawn.sh`
 - About to synchronously block on the tmux session, watcher, or health check → all run in background; the harness delivers each exit as a notification
-- About to tell the user "fire-and-forget", or to exit without (a) launching the watcher + health-check shells AND (b) starting the recurring ~4.5m keep-alive loop (§2b) → this skill ACTIVELY monitors; a stall must be caught within ~4.5 min, not hours
+- About to tell the user "fire-and-forget", or to exit without (a) launching the watcher + health-check shells AND (b) starting the recurring ~4.5m keep-alive loop (§2b) → this skill ACTIVELY monitors; a stall must be caught within ~5 min, not hours
 - About to tell the user the loop "failed"/is rate-limited and propose terminating early (with ANY justification for why stopping now is "good enough") because the pane shows the `/rate-limit-options` dialog → that dialog is NOT a real wall (your being able to SEE it proves neither you nor the session is limited); do NOT tear the loop down — resolve it per §2c (select **"Stop and wait for limit to reset"**, never the paid option, then nudge `continue`), never accept it at face value
 - The argument contains no concrete file path → ask the user which file to review before spawning
 </red_flags>
@@ -162,7 +162,7 @@ With `RUNNER=wsl`, the two commands become `wsl.exe -e bash -lc 'bash "<WATCHER_
 
 Each call returns a shell ID — save both and include in the user report so the user can kill them if they cancel manually. Do NOT synchronously block on either shell; the harness delivers each exit as a notification.
 
-**Then start the recurring 4.5m keep-alive loop — this is DEFAULT, not optional.** The event-driven watcher only fires at the *terminal* state and the health check fires *once* at T+4.5m; neither catches a mid-run auto-continue stall, so a stalled loop could otherwise burn hours unnoticed. So in addition to the two shells: schedule a self-wakeup ~4.5 min out via `ScheduleWakeup` (~270s — keeps the prompt cache warm; do NOT stretch the interval past ~290s: 270s exists to stay under the 300s prompt-cache TTL, and a longer interval means a cold cache on every wakeup). On each wakeup, run the §2b tick — ONE Bash call that peeks the pane, probes worktree mtimes, and checks the terminal sentinels — resolve a stall if present, and then, **unless the watcher has already reported a terminal outcome or the tick's sentinel check hit, schedule the next wakeup ~4.5 min from then**; repeat until terminal. This guarantees a stall is caught within ~4.5 min, not hours.
+**Then start the recurring 4.5m keep-alive loop — this is DEFAULT, not optional.** The event-driven watcher only fires at the *terminal* state and the health check fires *once* at T+4.5m; neither catches a mid-run auto-continue stall, so a stalled loop could otherwise burn hours unnoticed. So in addition to the two shells: schedule a self-wakeup ~4.5 min out via `ScheduleWakeup` (~270s; keep it under ~290s so a stall is caught within ~5 min). On each wakeup, run the §2b tick — ONE Bash call that peeks the pane, probes worktree mtimes, and checks the terminal sentinels — resolve a stall if present, and then, **unless the watcher has already reported a terminal outcome or the tick's sentinel check hit, schedule the next wakeup ~4.5 min from then**; repeat until terminal. This guarantees a stall is caught within ~5 min, not hours.
 
 **Health check outcomes (fires at T+4.5m, single notification):**
 
@@ -189,7 +189,7 @@ On receiving either notification in a future turn, map the line to a user-facing
 
 The 4.5m health check and the terminal watcher are NOT sufficient on their own. The detached ralph loop is supposed to auto-send "continue" to start each next iteration, but on some hosts this **stalls at iteration boundaries**: the word `continue` is typed into the inner prompt and Enter is never submitted, so the inner agent sits idle (an observed stall sat ~3 hours). Between the health check and the terminal signal, **poll and re-nudge**:
 
-- **Cadence:** poll roughly every ~4.5 min (270s — keeps the prompt cache warm; do NOT stretch past ~290s — 270s stays under the 300s prompt-cache TTL, and anything longer buys a cold cache on every wakeup) until the watcher fires a terminal outcome. Use the harness's own scheduling (e.g. `ScheduleWakeup`) rather than blocking `sleep`s.
+- **Cadence:** poll roughly every ~4.5 min (270s; keep it under ~290s so a stall is caught within ~5 min) until the watcher fires a terminal outcome. Use the harness's own scheduling (e.g. `ScheduleWakeup`) rather than blocking `sleep`s.
 - **Tick — ONE Bash call** (pane peek + mtime probe + sentinel check together; never split these into separate calls):
   ```bash
   SESSION="<SESSION>"; WORKTREE_PATH="<WORKTREE_PATH>"; ORIGIN_GIT_DIR="<ORIGIN_GIT_DIR>"; COMMITTEE_SOCKET="<COMMITTEE_SOCKET>"  # from the manifest
