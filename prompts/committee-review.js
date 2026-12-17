@@ -35,7 +35,7 @@ const trust = (a.scopeType === 'plan' || a.noGit === true) ? 'read-only' : (a.tr
 const baseSha = a.baseSha || 'none'
 const headSha = a.headSha || 'none'
 const commitSha = a.commitSha || 'N/A'
-const projectRoot = a.projectRoot // required (guarded below): it's the cwd the agy Gemini reviewers run in (where the diff is read and git runs), so a silent '.' default could run them against the wrong tree
+const projectRoot = a.projectRoot // required (guarded below): it's the cwd the agy Gemini reviewer runs in (where the diff is read and git runs), so a silent '.' default could run it against the wrong tree
 
 // Shell-quote a value for safe interpolation into a shell command: wrap in single
 // quotes and escape any embedded single-quote as the POSIX '\'' idiom. Used for every
@@ -76,20 +76,19 @@ const MODEL_RE = /^[A-Za-z0-9._-]+$/
 // on purpose; spawn.sh's --models validator enforces the same lowercase charset at entry so a
 // bad value fails fast there instead of silently degrading here.
 const codexEffort = safeTok(a.codexEffort, /^[a-z]+$/) || 'high'
-const codexModel = safeTok(a.codexModel, MODEL_RE) || 'gpt-6.2-astra'
+const codexModel = safeTok(a.codexModel, MODEL_RE) || 'gpt-6.3-astra'
 const kiroModel = safeTok(a.kiroModel, MODEL_RE) || 'claude-opus-5.5'
 const codexCfg = `-c model_reasoning_effort=${codexEffort} -c model=${codexModel}`
-const geminiModel = safeTok(a.geminiModel, MODEL_RE)             // --gemini-model override for the primary
-const geminiPrimaryModel = geminiModel || 'gemini-4-neon-high'
+const geminiModel = safeTok(a.geminiModel, MODEL_RE)             // --gemini-model override
+const geminiOverridden = !!geminiModel                            // explicit pin suppresses the Neon→Hydrogen retry
+const geminiPrimaryModel = geminiModel || 'gemini-4-neon-high'    // Catalog checked on agy 1.6.0 (2026-12-17); run the active-model canary after upgrades (§7 #7).
 const geminiFallbackModel = 'gemini-4-hydrogen-high'
-const geminiProOverridden = !!safeTok(a.geminiProModel, MODEL_RE) // explicit pin suppresses the Pro→Hydrogen retry
-const geminiProModel = safeTok(a.geminiProModel, MODEL_RE) || 'Gemini 4 Neon (High)' // Trusted display name, shq()'d safely. Catalog checked on agy 1.5.16 (2026-11-24); run the active-model canary after upgrades (§7 #7).
 // The verifier is always dispatched as a Claude agent, so only Claude tier aliases are valid —
 // a charset-valid non-Claude id (e.g. gpt-6.1-sol) would pass MODEL_RE and then fail at agent()
 // dispatch time; constraining here degrades it to the default instead.
 const verifierModel = safeTok(a.verifierModel, /^(opus|sonnet|haiku)$/) || 'sonnet'
-// Reviewer subset allowlist (canonical lowercase names: claude/codex/kiro/gemini/gemini-pro).
-// Absent or empty → all five. An allowlist that matches none is ignored (a no-reviewer run is
+// Reviewer subset allowlist (canonical lowercase names: claude/codex/kiro/gemini).
+// Absent or empty → all four. An allowlist that matches none is ignored (a no-reviewer run is
 // never useful) with a logged warning.
 const enabledSet = Array.isArray(a.enabledReviewers) && a.enabledReviewers.length
   ? new Set(a.enabledReviewers.map(s => String(s).toLowerCase()))
@@ -124,13 +123,13 @@ const adjNote = adjPath ? `PRIOR ADJUDICATIONS: first read ${adjPath}. It lists 
 // Reviewers fixate on recently-edited regions: a latent reap-ordering TOCTOU hid for 9
 // loop rounds in never-recently-edited prose while the panel spent 3 verify cycles on an
 // adjacent (refuted) concern. When running inside a loop round (adjPath present), exactly
-// ONE reviewer hunts latent issues in NOT-recently-edited content: Gemini-Pro when enabled
-// (it eventually found that TOCTOU), else Claude. If the carrier drops at runtime the lens
-// is lost for the round — accepted. The Claude carrier attaches the lens at DISPATCH time
-// (allReviewers below), never inside claudePrompt itself — Fable reuses claudePrompt, and
-// baking the lens in would silently put it on two reviewers. A subset excluding both
-// carriers runs lens-free with a logged warning (kiro/gemini share cliFraming, so neither
-// can carry a yours-alone lens without leaking it to the other).
+// ONE reviewer hunts latent issues in NOT-recently-edited content: Gemini when enabled
+// (a Gemini reviewer eventually found that TOCTOU), else Claude. If the carrier drops at
+// runtime the lens is lost for the round — accepted. The Claude carrier attaches the lens at
+// DISPATCH time (allReviewers below), never inside claudePrompt itself — Fable reuses
+// claudePrompt, and baking the lens in would silently put it on two reviewers. Gemini gets
+// it via its per-call agy framing, never cliFraming (shared with Kiro). A subset excluding
+// both carriers runs lens-free with a logged warning.
 const antiRecencyLens = adjPath ? `COVERAGE LENS (yours alone): other reviewers concentrate on the recently-edited regions listed in ${adjPath}; you instead prioritize LATENT defects in the parts of the artifact NOT recently edited — long-standing premises, ordering/lifecycle assumptions, cross-section contradictions. Re-derive whether long-asserted claims are actually true instead of taking them as settled.` : ''
 // A zero-match allowlist is resolved to "no allowlist" HERE, before lens assignment and
 // prompt building, so lens semantics and the reviewer filter below share one effective
@@ -140,13 +139,13 @@ const antiRecencyLens = adjPath ? `COVERAGE LENS (yours alone): other reviewers 
 // below — the subset filter's "filtered is never empty" reasoning rests on this list and
 // that construction staying in sync; update both together. (A future desync would not
 // crash — pipeline([]) yields quorum 0 / degraded:true — but it would silently run no one.)
-const knownReviewerNames = ['claude', 'codex', 'kiro', 'gemini', 'gemini-pro', 'fable']
+const knownReviewerNames = ['claude', 'codex', 'kiro', 'gemini', 'fable']
 const allowlistMatchesNone = !!enabledSet && !knownReviewerNames.some(n => enabledSet.has(n))
 const effectiveSet = allowlistMatchesNone ? null : enabledSet
 const enabledFor = (n) => !effectiveSet || effectiveSet.has(n)
-const proGetsLens = !!antiRecencyLens && enabledFor('gemini-pro')
-const claudeGetsLens = !!antiRecencyLens && !proGetsLens && enabledFor('claude')
-if (antiRecencyLens && !proGetsLens && !claudeGetsLens) log('committee: anti-recency lens unassigned — the reviewer subset excludes both gemini-pro and claude (its only carriers); this round runs without the lens')
+const geminiGetsLens = !!antiRecencyLens && enabledFor('gemini')
+const claudeGetsLens = !!antiRecencyLens && !geminiGetsLens && enabledFor('claude')
+if (antiRecencyLens && !geminiGetsLens && !claudeGetsLens) log('committee: anti-recency lens unassigned — the reviewer subset excludes both gemini and claude (its only carriers); this round runs without the lens')
 
 // Cap every reviewer/verifier agent() at 2h. A model brownout that leaves an agent neither
 // resolving nor rejecting would otherwise wedge `await pipeline()` forever; this makes it
@@ -319,9 +318,9 @@ ${specNote}
 ${staticNote}
 Parse the output into findings. If it errors or returns nothing, set ran_ok=false with the reason (a \`timeout\` kill — exit 124 — is an error: do NOT parse a partial kiro.md).`
 
-// ── Gemini reviewers via the Antigravity CLI (agy) ──────────────────────────
+// ── Gemini reviewer via the Antigravity CLI (agy) ──────────────────────────
 // gemini-cli is deprecated for Code Assist individuals (IneligibleTierError → migrate to
-// Antigravity), so both Gemini reviewers run through `agy`. The agy invocation recipe
+// Antigravity), so the Gemini reviewer runs through `agy`. The agy invocation recipe
 // (auto vs. read-only deny lockdown) lives in prompts/agy-review.sh — one tested file — so
 // this builder only wires the scope-conditioned input, model, and framing into it.
 const geminiInput = trust === 'read-only'
@@ -335,10 +334,9 @@ const geminiText = 'The wrapper will give you the absolute path of a temporary f
 const agyScript = `${shq(a.promptsDir)}/agy-review.sh`
 const agyMode = trust === 'read-only' ? 'read-only' : 'auto'
 const agyFraming = `${geminiText} ${cliFraming}`
-// Gemini-Pro's framing variant carries the anti-recency lens when it is the lens carrier
-// (see proGetsLens above). Passed per-call so the primary Gemini's framing stays lens-free
-// and the Pro→Hydrogen retry keeps the lens.
-const agyFramingPro = proGetsLens ? `${agyFraming} ${antiRecencyLens}` : agyFraming
+// Gemini's framing carries the anti-recency lens when it is the lens carrier (see
+// geminiGetsLens above); passed per-call so the Neon→Hydrogen retry keeps the lens.
+const agyFramingGemini = geminiGetsLens ? `${agyFraming} ${antiRecencyLens}` : agyFraming
 // Build one "fence | agy-review.sh" pipeline for a (model, outBase). The framing is a single
 // shq-quoted argv token to agy-review.sh, so it never sits inside another double-quoted string
 // (no dq() needed). The diff is re-piped on the retry (geminiInput reads are idempotent).
@@ -353,9 +351,9 @@ const agyFramingPro = proGetsLens ? `${agyFraming} ${antiRecencyLens}` : agyFram
 // Cleanup is SELF-CONTAINED per agyPipe call (NOT dependent on same-shell execution): each call has
 // its own `mktemp` + per-call QUOTED EXIT/INT/TERM trap (`trap 'rm -rf "$agyhome"' ...`) + trailing
 // `; rm -rf "$agyhome"`, so the trap removes the in-flight home on a cancel/tool-timeout (SIGTERM) and
-// the trailing rm removes it on the normal path — correct whether or not the primary and Pro→Hydrogen
+// the trailing rm removes it on the normal path — correct whether or not the Neon call and Neon→Hydrogen
 // retry share one shell. (When they DO share one shell — the prompt's "ONE Bash invocation" — the
-// primary's trailing rm runs before the retry reassigns $agyhome, so re-arming the EXIT trap is
+// first call's trailing rm runs before the retry reassigns $agyhome, so re-arming the EXIT trap is
 // harmless; when split, each shell self-cleans.) NO accumulator (no space-delimited word-split), NO
 // interrupt leak. SIGKILL is the only uncovered path. The review .md/.err stay in sessionDir.
 // Setup-failure fallback: the `bash agy-review.sh` helper exits 0 for every review OUTCOME (it only
@@ -371,20 +369,13 @@ const agyPipe = (model, outBase, framing = agyFraming) =>
   `bash ${agyScript} ${agyMode} ${shq(model)} '' ${shq(framing)} ${shq(`${a.sessionDir}/${outBase}.md`)} ${shq(`${a.sessionDir}/${outBase}.err`)} "\$agyhome" || { : > ${shq(`${a.sessionDir}/${outBase}.md`)}; echo 'agy-review: agyPipe setup failed (cd projectRoot / mktemp -d) — reviewer dropped' > ${shq(`${a.sessionDir}/${outBase}.err`)}; }; rm -rf "\$agyhome"`
 
 const geminiPrompt = `Run the Gemini reviewer via the Antigravity CLI (agy). Read ${a.promptsDir}/reviewers/gemini.md for the review framing (its {PLACEHOLDER} tokens are NOT pre-filled — interpret them from the scope and paths given in this prompt).
-Run this EXACT command as ONE Bash invocation with a 360000 ms timeout — it pipes the fenced diff into agy-review.sh, which stages the artifact in the per-run HOME (agy 1.1.1+ ignores stdin when \`-p\` also has a prompt), then tells \`agy\` to read that file before reviewing with model ${geminiPrimaryModel}${trust === 'read-only' ? ' under a read-only permissions.allow/deny lockdown (reads explicitly allowed, writes/shell/network denied; auth is copied so the real ~/.gemini is untouched)' : ' under an auto permissions.allow/deny lockdown (reads explicitly allowed, writes/shell denied, network reads allowed; NO --dangerously-skip-permissions; auth is copied so the real ~/.gemini is untouched)'}:
-  ${agyPipe(geminiPrimaryModel, 'gemini')}
-There is NO fallback for the primary Gemini reviewer. If ${a.sessionDir}/gemini.md is empty after the call, set ran_ok=false with the reason from ${a.sessionDir}/gemini.err (an empty file means agy produced no review — auth/quota/capacity, or a read-only setup skip). Otherwise parse the output into findings.
-${specNote}
-${staticNote}`
-
-const geminiProPrompt = `Run a second Gemini reviewer via the Antigravity CLI (agy), pinned to ${geminiProModel}, for an independent review. Read ${a.promptsDir}/reviewers/gemini.md for the review framing (its {PLACEHOLDER} tokens are NOT pre-filled — interpret them from the scope and paths given in this prompt).
-Pinned to ${geminiProModel}${geminiProOverridden ? ' (operator override — no Hydrogen retry)' : ' (default Neon High)'}. Run as ONE Bash invocation with a ${geminiProOverridden ? '360000' : '660000'} ms timeout (this is the AGENT's Bash-tool budget; the LOAD-BEARING enforcement is the per-call \`timeout -k 30 280\` INSIDE each agy call — each model invocation is hard-bounded at ~310s by the shell, leaving ~40s of this budget for setup across both calls. Set the budget ABOVE that worst case so a legitimate retry is never truncated — a single-call budget could not fit both):
-  ${agyPipe(geminiProModel, 'gemini-pro', agyFramingPro)}${geminiProOverridden ? '' : `
-If ${a.sessionDir}/gemini-pro.md is empty after that call — OR non-empty but clearly NOT a review (e.g. the model claiming it received no content to review; an exit-0 non-review response slips the -s gate below, observed 2026-07-10) — run ONE Pro→Hydrogen retry (same command, model ${geminiFallbackModel}) so the panel keeps a Gemini voice. If unsure whether the output is a review, treat it as one — do NOT move it aside or retry (a mistaken mv would overwrite a valid Pro review with a Hydrogen one). In the CLEARLY-non-review case ONLY, first move the bad output aside so the -s gate opens and the attempt stays diagnosable — copy verbatim:
-  mv -f ${shq(`${a.sessionDir}/gemini-pro.md`)} ${shq(`${a.sessionDir}/gemini-pro.attempt1.md`)}
+Pinned to ${geminiPrimaryModel}${geminiOverridden ? ' (operator override — no Hydrogen retry)' : ' (default Neon High)'}. Run this EXACT command as ONE Bash invocation with a ${geminiOverridden ? '360000' : '660000'} ms timeout — it pipes the fenced diff into agy-review.sh, which stages the artifact in the per-run HOME (agy 1.1.1+ ignores stdin when \`-p\` also has a prompt), then tells \`agy\` to read that file before reviewing${trust === 'read-only' ? ' under a read-only permissions.allow/deny lockdown (reads explicitly allowed, writes/shell/network denied; auth is copied so the real ~/.gemini is untouched)' : ' under an auto permissions.allow/deny lockdown (reads explicitly allowed, writes/shell denied, network reads allowed; NO --dangerously-skip-permissions; auth is copied so the real ~/.gemini is untouched)'}. The timeout is the AGENT's Bash-tool budget; the LOAD-BEARING enforcement is the per-call \`timeout -k 30 280\` INSIDE each agy call (each model invocation is hard-bounded at ~310s by the shell)${geminiOverridden ? '' : ', and the budget covers both the first call and the retry'}:
+  ${agyPipe(geminiPrimaryModel, 'gemini', agyFramingGemini)}${geminiOverridden ? '' : `
+If ${a.sessionDir}/gemini.md is empty after that call — OR non-empty but clearly NOT a review (e.g. the model claiming it received no content to review; an exit-0 non-review response slips the -s gate below, observed 2026-07-10) — run ONE Neon→Hydrogen retry (same command, model ${geminiFallbackModel}) so the panel keeps a Gemini voice. If unsure whether the output is a review, treat it as one — do NOT move it aside or retry (a mistaken mv would overwrite a valid Neon review with a Hydrogen one). In the CLEARLY-non-review case ONLY, first move the bad output aside so the -s gate opens and the attempt stays diagnosable — copy verbatim:
+  mv -f ${shq(`${a.sessionDir}/gemini.md`)} ${shq(`${a.sessionDir}/gemini.attempt1.md`)}
 Then in either case run the retry — copy verbatim:
-  [ -s ${shq(`${a.sessionDir}/gemini-pro.md`)} ] || { ${agyPipe(geminiFallbackModel, 'gemini-pro', agyFramingPro)}; }`}
-If ${a.sessionDir}/gemini-pro.md is still empty${geminiProOverridden ? '' : ' (or still not a review) after the retry'}, set ran_ok=false with the reason from ${a.sessionDir}/gemini-pro.err. Otherwise parse the output into findings${geminiProOverridden ? '' : ' (note in your result if the Hydrogen retry produced them)'}.
+  [ -s ${shq(`${a.sessionDir}/gemini.md`)} ] || { ${agyPipe(geminiFallbackModel, 'gemini', agyFramingGemini)}; }`}
+If ${a.sessionDir}/gemini.md is still empty${geminiOverridden ? '' : ' (or still not a review) after the retry'}, set ran_ok=false with the reason from ${a.sessionDir}/gemini.err (an empty file means agy produced no review — auth/quota/capacity, or a read-only setup skip). Otherwise parse the output into findings${geminiOverridden ? '' : ' (note in your result if the Hydrogen retry produced them)'}.
 ${specNote}
 ${staticNote}`
 
@@ -409,11 +400,10 @@ const allReviewers = [
   { name: 'Codex', prompt: codexPrompt },
   { name: 'Kiro', prompt: kiroPrompt },
   { name: 'Gemini', prompt: geminiPrompt },
-  { name: 'Gemini-Pro', prompt: geminiProPrompt },
 ]
-// Fable: OPTIONAL 6th reviewer — a second, model-diverse Anthropic (Claude-family) perspective
+// Fable: OPTIONAL 5th reviewer — a second, model-diverse Anthropic (Claude-family) perspective
 // that reuses the Claude reviewer prompt/lens but runs on the Fable model. OFF by default so the
-// canonical 5-reviewer panel is unchanged for everyone; it joins ONLY when opted in, either via
+// canonical 4-reviewer panel is unchanged for everyone; it joins ONLY when opted in, either via
 // `includeFable: true` or by naming 'fable' in the enabledReviewers allowlist. Its findings are
 // verified and synthesized generically (the verify stage + return key on rev.reviewer). It reuses
 // claudePrompt VERBATIM — deliberately the lens-free variant (the anti-recency lens is attached to

@@ -151,7 +151,8 @@ if [ "$mode" = "read-only" ] || [ "$mode" = "auto" ]; then
   for f in oauth_creds.json google_accounts.json installation_id state.json settings.json; do
     [ -e "$HOME/.gemini/$f" ] && cp -p "$HOME/.gemini/$f" "$home_base/.gemini/$f"
   done
-  for f in antigravity-oauth-token installation_id; do
+  # agy 1.6.0 renamed the token to antigravity-oauth-token-unified (+ -session); keep the legacy name for older agy.
+  for f in antigravity-oauth-token-unified antigravity-oauth-token-unified-session antigravity-oauth-token installation_id; do
     [ -e "$HOME/.gemini/antigravity-cli/$f" ] && cp -p "$HOME/.gemini/antigravity-cli/$f" "$home_base/.gemini/antigravity-cli/$f"
   done
   # Symlink only the large, immutable builtin assets.

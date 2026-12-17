@@ -135,7 +135,7 @@ run ready "$P_ALL" "$TMP/m6" --models '{"reviewers":{"kiro":{"enabled":false}}}'
 ln -s "$TMP/kiro-cli" "$TMP/bin/kiro-cli"
 
 # 6. simulated Git Bash -> WSL hop with --models JSON
-JSON='{"reviewers":{"kiro":{"enabled":false},"gemini-pro":{"model":"g-4.x_y"}},"innerAgent":{"effort":"high"}}'
+JSON='{"reviewers":{"kiro":{"enabled":false},"gemini":{"model":"g-4.x_y"}},"innerAgent":{"effort":"high"}}'
 run ready "$TMP/winbin:$P_ALL" "$TMP/m8" --models "$JSON" docs/g.md; check "$?" 0 "simulated MINGW spawn hops into WSL"
 if [ -s "$HOME/wsl-cmd" ]; then
   check "$(mval "$TMP/m8" RUNNER)" wsl "manifest RUNNER=wsl after hop"
@@ -185,10 +185,11 @@ mv "$TMP/winwt/.git.real" "$TMP/winwt/.git"
 
 # 8. --models validation
 run ready "$P_ALL" "$TMP/m11" --models '{"reviewers":{"KIRO":{"enabled":false}}}' docs/h.md; check "$?" 1 "non-lowercase reviewer key rejected"
-run ready "$P_ALL" "$TMP/m12" --models '{"reviewers":{"claude":{"enabled":false},"codex":{"enabled":false},"kiro":{"enabled":false},"gemini":{"enabled":false},"gemini-pro":{"enabled":false}}}' docs/h.md; check "$?" 1 "--models disabling every reviewer rejected"
-run ready "$P_ALL" "$TMP/m13" --models '{"reviewers":{"claude":{"enabled":false},"codex":{"enabled":false},"kiro":{"enabled":false},"gemini":{"enabled":false},"gemini-pro":{"enabled":false},"fable":{"enabled":true}}}' docs/h.md; check "$?" 1 "--models with only fable enabled rejected (no quorum, no iter-1 reviewer)"
-run ready "$P_ALL" "$TMP/m16" --models '{"reviewers":{"claude":{"enabled":false},"codex":{"enabled":false},"kiro":{"enabled":false}}}' docs/h.md; check "$?" 1 "--models leaving only gemini reviewers rejected (no iter-1 reviewer)"
-run ready "$P_ALL" "$TMP/m17" --models '{"reviewers":{"codex":{"enabled":false},"kiro":{"enabled":false},"gemini-pro":{"enabled":false}}}' docs/h.md; check "$?" 0 "--models with claude + gemini accepted"
+run ready "$P_ALL" "$TMP/m11b" --models '{"reviewers":{"gemini-pro":{"enabled":false}}}' docs/h.md; check "$?" 1 "removed gemini-pro reviewer key rejected"
+run ready "$P_ALL" "$TMP/m12" --models '{"reviewers":{"claude":{"enabled":false},"codex":{"enabled":false},"kiro":{"enabled":false},"gemini":{"enabled":false}}}' docs/h.md; check "$?" 1 "--models disabling every reviewer rejected"
+run ready "$P_ALL" "$TMP/m13" --models '{"reviewers":{"claude":{"enabled":false},"codex":{"enabled":false},"kiro":{"enabled":false},"gemini":{"enabled":false},"fable":{"enabled":true}}}' docs/h.md; check "$?" 1 "--models with only fable enabled rejected (no quorum, no iter-1 reviewer)"
+run ready "$P_ALL" "$TMP/m16" --models '{"reviewers":{"claude":{"enabled":false},"codex":{"enabled":false},"kiro":{"enabled":false}}}' docs/h.md; check "$?" 1 "--models leaving only gemini rejected (no quorum, no iter-1 reviewer)"
+run ready "$P_ALL" "$TMP/m17" --models '{"reviewers":{"codex":{"enabled":false},"kiro":{"enabled":false}}}' docs/h.md; check "$?" 0 "--models with claude + gemini accepted"
 
 [ "$fail" = 0 ] && note "ALL WSL-SMOKE CHECKS PASSED" || note "WSL-SMOKE CHECKS FAILED"
 exit "$fail"
