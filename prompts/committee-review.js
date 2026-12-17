@@ -18,8 +18,8 @@ const a = (() => {
 // Plan scope is ALWAYS read-only, overriding the requested trust (a `--spec` is a supplementary
 // flag on the same `--plan` invocation — there is no separate 'spec' scopeType): the reviewed artifact
 // is a document of imperative steps addressed to an implementing agent. As of 2026-06-23, NEITHER trust
-// mode lets a reviewer write or run shell — agy AND Kiro run locked-down in BOTH modes (agy-review.sh's
-// per-mode deny list; Kiro always --trust-tools=fs_read), so "execute the plan" is structurally blocked
+// mode lets a reviewer write or run shell — agy, Kiro AND Grok run locked-down in BOTH modes (agy-review.sh's
+// per-mode deny list; Kiro always --trust-tools=fs_read; grok-review.sh), so "execute the plan" is structurally blocked
 // regardless of trust. Forcing read-only here ADDITIONALLY denies the network/URL exfil tools — the
 // safest posture for untrusted imperative content. (A Gemini reviewer once scaffolded and committed a
 // plan's build steps into the worktree, 2026-06-11; the auto-mode write hole that enabled it — agy's
@@ -269,7 +269,7 @@ const codexRecover = `; cx=$?; [ "$cx" = 0 ] && [ ! -s ${shq(a.sessionDir)}/code
 // reviewer's own prompt (not just the outer agent's prose) so Kiro/Gemini/Grok actually
 // receive the per-scope guidance the kiro.md/gemini.md framing would otherwise carry.
 // The Kiro embed site wraps this in dq() (safe inside its double-quoted CLI argument); the Gemini
-// site passes it via agyFraming as a single shq()'d argv token to agy-review.sh (no dq() needed); the Grok site puts it inside a single shq()'d -p argument.
+// site passes it via agyFraming as a single shq()'d argv token to agy-review.sh (no dq() needed); the Grok site passes it inside a single shq()'d prompt token to grok-review.sh.
 // Both stay safe even if focusAreas()/lensFor() later add a metacharacter. Carries the per-scope
 // focus areas, the reviewer-not-implementer SAFETY RULES (kiro.md/gemini.md never reach the
 // CLI subprocess otherwise), the SDK false-positive caution, and the spec/static-analysis
@@ -320,14 +320,10 @@ ${specNote}
 ${staticNote}
 Parse the output into findings. If it errors or returns nothing, set ran_ok=false with the reason (a \`timeout\` kill — exit 124 — is an error: do NOT parse a partial kiro.md).`
 
-// Grok runs read-only in BOTH trust modes. grok loads the user's ~/.claude permissions, hooks and MCP
-// servers, so the lockdown is layered: --tools leaves only read_file/grep/list_dir; deny rules (which beat
-// inherited allow rules) block MCP calls, shell, edits, writes and web fetch; --sandbox read-only makes the
-// kernel deny writes outside ~/.grok and temp dirs and child-process network.
-const grokLockdown = '--tools read_file,grep,list_dir --deny MCPTool --deny Bash --deny Edit --deny Write --deny WebFetch --disable-web-search --no-subagents --no-memory --sandbox read-only'
+// Grok runs read-only in BOTH trust modes; prompts/grok-review.sh holds the lockdown.
 const grokPrompt = `Run the Grok CLI to review.
 Run as ONE Bash invocation with run_in_background: true and wait for its task-completion notification — the foreground Bash budget caps at 600000 ms, below this reviewer's 1200 s bound, so the shell's own \`timeout 1200\` must be the operative cap:
-  cd ${shq(projectRoot)} && timeout -k 30 1200 grok -p ${shq(`Read '${a.diffPath}' (the diff; see '${a.diffStatPath}' for a file-level summary) and review it. ${cliFraming}`)} -m ${grokModel} --reasoning-effort ${grokEffort} ${grokLockdown} --add-dir ${shq(a.sessionDir)} --output-format plain < /dev/null > ${shq(a.sessionDir)}/grok.md 2> ${shq(a.sessionDir)}/grok.err
+  timeout -k 30 1200 bash ${shq(a.promptsDir)}/grok-review.sh ${shq(grokModel)} ${shq(grokEffort)} ${shq(`Read '${a.diffPath}' (the diff; see '${a.diffStatPath}' for a file-level summary) and review it. The reviewed repository is at '${projectRoot}'; read its files by absolute path. ${cliFraming}`)} ${shq(`${a.sessionDir}/grok.md`)} ${shq(`${a.sessionDir}/grok.err`)}
 ${specNote}
 ${staticNote}
 Parse the output into findings. If it errors or returns nothing, set ran_ok=false with the reason from ${a.sessionDir}/grok.err (a \`timeout\` kill — exit 124 — is an error: do NOT parse a partial grok.md).`

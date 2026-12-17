@@ -1,6 +1,6 @@
 ---
 name: committee
-description: Run parallel code reviews from Claude, Codex, Kiro, and Gemini, verify claims, and synthesize a structured report. Use for code diffs, standalone file reviews, or implementation plan reviews.
+description: Run parallel code reviews from Claude, Codex, Kiro, Gemini and Grok, verify claims, and synthesize a structured report. Use for code diffs, standalone file reviews, or implementation plan reviews.
 ---
 
 # Committee Code Review
@@ -143,7 +143,7 @@ fi
 
 - `routed-confirmed`: tell the user "Claude reviewer + verifiers are routing through Headroom ✓ (your session is wrapped)."
 - `routed-maybe`: tell the user "A custom Anthropic base URL is set; if you launched via `headroom wrap claude`, the Claude reviewer + verifiers route through Headroom."
-- neither (no output): tell the user "(tip: launch your session via `headroom wrap claude` to route committee's Claude-side reviewers through Headroom — Codex/Kiro/Gemini stay native.)"
+- neither (no output): tell the user "(tip: launch your session via `headroom wrap claude` to route committee's Claude-side reviewers through Headroom — Codex/Kiro/Gemini/Grok stay native.)"
 
 This changes nothing about the review itself — it is purely a status line.
 
