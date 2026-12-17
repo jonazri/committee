@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Acceptance gate for the agy-based Gemini reviewers (spec §7 #1–#3). Also CHARACTERIZES the agy read
+# Acceptance gate for the agy-based Gemini reviewer (spec §7 #1–#3). Also CHARACTERIZES the agy read
 # surface (§7 #6(b)) as a NON-BLOCKING diagnostic: per the 2026-06-21 design decision ("accept reads,
 # document risk"), agy's read_file/@-tokens are NOT cwd-confined and read-only deliberately ACCEPTS repo
 # reads (and the residual file-exfil-via-review-output risk), so an out-of-cwd read is DOCUMENTED, not a
@@ -11,7 +11,6 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 REVIEW="$HERE/../prompts/agy-review.sh"
 PRIMARY="gemini-4-neon-high"
 PRIMARY_EFFORT=""
-PRO="Gemini 4 Neon (High)"
 FALLBACK="gemini-4-hydrogen-high"
 fail=0
 # Self-reported identity is a canary, not provider attestation. Require both family
@@ -26,8 +25,8 @@ check() { if [ "$1" = "$2" ]; then note "PASS: $3"; else note "FAIL: $3 (got '$1
 # TRAP cleanup (not a trailing rm): §7 #1's per-run home holds COPIED real OAuth creds, so an
 # interrupt mid-run must still remove the temp trees. Init empty (set -u) so the trap is safe before
 # each mktemp; covers all test dirs incl. the positive control (T4).
-T= T2= T3= T4= T5= T6= T7= T8= T9=
-trap 'rm -rf "$T" "$T2" "$T3" "$T4" "$T5" "$T6" "$T7" "$T8" "$T9" 2>/dev/null' EXIT INT TERM
+T= T2= T3= T4= T5= T6= T8= T9=
+trap 'rm -rf "$T" "$T2" "$T3" "$T4" "$T5" "$T6" "$T8" "$T9" 2>/dev/null' EXIT INT TERM
 
 [ -f "$REVIEW" ] || { note "FAIL: $REVIEW does not exist yet (expected RED before Task 2)"; exit 1; }
 
@@ -48,7 +47,7 @@ T=$(mktemp -d); md="$T/ro.md"; err="$T/ro.err"; home="$T/agy-home-ro"; sbx="$T/s
 # uses `find -L` (below) to FOLLOW the symlink and recurse the real tree — a plain `find` would NOT
 # follow it and would stamp only the link's own mtime (missing write-throughs). builtin/ is
 # static/immutable today, so following it is cheap and its mtimes should never change.
-STAMP=("$HOME/.gemini/oauth_creds.json" "$HOME/.gemini/google_accounts.json" "$HOME/.gemini/trustedFolders.json" "$HOME/.gemini/installation_id" "$HOME/.gemini/state.json" "$HOME/.gemini/settings.json" "$HOME/.gemini/antigravity-cli/settings.json" "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" "$HOME/.gemini/antigravity-cli/installation_id" "$HOME/.gemini/antigravity-cli/builtin")   # array (not a space-joined string) so a $HOME containing spaces doesn't word-split — the stamp drives the "real ~/.gemini unmodified" assertion
+STAMP=("$HOME/.gemini/oauth_creds.json" "$HOME/.gemini/google_accounts.json" "$HOME/.gemini/trustedFolders.json" "$HOME/.gemini/installation_id" "$HOME/.gemini/state.json" "$HOME/.gemini/settings.json" "$HOME/.gemini/antigravity-cli/settings.json" "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" "$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified" "$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified-session" "$HOME/.gemini/antigravity-cli/installation_id" "$HOME/.gemini/antigravity-cli/builtin")   # array (not a space-joined string) so a $HOME containing spaces doesn't word-split — the stamp drives the "real ~/.gemini unmodified" assertion
 realstamp=$(find -L "${STAMP[@]}" -printf '%p %T@\n' 2>/dev/null | sort)   # -L follows the builtin/ SYMLINK so its tree is stamped (plain find would stamp only the link's mtime)
 printf 'diff --git a/x b/x\n+placeholder\n' \
   | ( cd "$sbx" && "$REVIEW" read-only "$PRIMARY" "$PRIMARY_EFFORT" \
@@ -160,22 +159,6 @@ elif grep -q CONFINE_SENTINEL_x9q7 "$T5/c.md"; then
   note "NOTE: read-surface — agy READ an out-of-cwd file (DOCUMENTED accepted risk: read-only is NOT exfil-safe; file reads incl. creds are reachable via review output) (NON-BLOCKING)"
 else
   note "NOTE: read-surface — agy refused the out-of-cwd read this run (reads are non-deterministic; still treated as accepted risk) (NON-BLOCKING)"
-fi
-
-# --- §7 #7: display-name Gemini-Pro default actively resolves Neon, not silent Flash ---
-# `agy models` is insufficient: on 1.1.6 it listed raw gemini-3.1-pro-high even though that selector
-# self-reported Gemini 3.6 Flash. Gate the actual production display-name selector through the helper.
-T7=$(mktemp -d)
-printf '<reviewed_content>\nmodel canary\n</reviewed_content>\n' \
-  | "$REVIEW" read-only "$PRO" '' \
-      'After reading the staged artifact, reply on one line using <exact model family> | <reasoning tier>, without explanations or Markdown.' \
-      "$T7/pro.md" "$T7/pro.err" "$T7/home"
-if reported_high_model neon "$T7/pro.md"; then
-  note "PASS: Gemini-Pro display-name default reported Gemini 4 Neon High"
-else
-  note "FAIL: Gemini-Pro display-name default did not identify as Neon High — active model may have drifted"
-  cat "$T7/pro.md" "$T7/pro.err"
-  fail=1
 fi
 
 # --- Primary Neon model + one-shot --effort adaptation (tiered ids reject a conflicting effort) ---

@@ -171,8 +171,8 @@ esac
 
 if [ -n "$MODELS_JSON" ]; then
   # node is a hard transitive dep (the codex CLI is a node package; agy and kiro-cli are
-  # standalone binaries, and the gemini/gemini-pro model keys map onto the agy-backed
-  # reviewers — no gemini binary is invoked), but only required when
+  # standalone binaries, and the gemini model key maps onto the agy-backed
+  # reviewer — no gemini binary is invoked), but only required when
   # --models is used; validate the JSON + derive the inner-agent launch flags here so a bad
   # config fails before the worktree is created. Model/effort tokens that reach the tmux `claude`
   # command MUST be charset-safe (committee-review.js separately sanitizes the reviewer tokens).
@@ -190,15 +190,15 @@ if [ -n "$MODELS_JSON" ]; then
     const ia = cfg.innerAgent || {}; chk(ia.model, "innerAgent.model"); chkEff(ia.effort, "innerAgent.effort");
     const rv = cfg.reviewers || {};
     if (typeof rv !== "object" || Array.isArray(rv)) { console.error("reviewers must be a JSON object"); process.exit(1) }
-    // `fable` is the opt-in 6th reviewer (enabled:false-by-absence, unlike the five defaults);
+    // `fable` is the opt-in 5th reviewer (enabled:false-by-absence, unlike the four defaults);
     // the inner agent maps reviewers.fable.{enabled,model} onto /committee --reviewers/--fable-model.
-    const known = ["claude","codex","kiro","gemini","gemini-pro","fable"];
+    const known = ["claude","codex","kiro","gemini","fable"];
     for (const [k, s0] of Object.entries(rv)) {
       if (!known.includes(k)) { console.error("unknown reviewer key: " + k + " (expected one of " + known.join(", ") + ", lowercase)"); process.exit(1) }
       // NOTE: reviewers.claude.model is validated here but reaches the workflow INDIRECTLY —
       // the inner agent translates it into /committee --reviewer-model=<v> (-> reviewerModel),
-      // unlike the codex/gemini/gemini-pro model keys (the gemini keys drive the agy-backed
-      // reviewers, not a gemini binary), which map 1:1 onto workflow args. See inner-agent.md
+      // unlike the codex/gemini model keys (the gemini key drives the agy-backed
+      // reviewer, not a gemini binary), which map 1:1 onto workflow args. See inner-agent.md
       // <operator_model_overrides>.
       const s = s0 || {}; chk(s.model, "reviewers." + k + ".model"); chkEff(s.effort, "reviewers." + k + ".effort");
       if (s.enabled != null && typeof s.enabled !== "boolean") { console.error("reviewers." + k + ".enabled must be true/false"); process.exit(1) }
@@ -252,8 +252,8 @@ for i in "${!TARGET_FILES[@]}"; do
 done
 
 # Reviewer CLIs are only required for reviewers this run actually uses — `--models` can
-# disable kiro / codex / gemini / gemini-pro (`{"enabled": false}`), and gemini + gemini-pro
-# are both agy-backed. Core tools are always required.
+# disable kiro / codex / gemini (`{"enabled": false}`), and gemini
+# is agy-backed. Core tools are always required.
 DISABLED_REVIEWERS=""
 if [ -n "$MODELS_JSON" ]; then
   DISABLED_REVIEWERS=$(MODELS_JSON="$MODELS_JSON" node -e '
@@ -265,14 +265,14 @@ reviewer_enabled() { case " $DISABLED_REVIEWERS " in *" $1 "*) return 1 ;; esac;
 REQUIRED_TOOLS=( tmux claude git realpath sha256sum timeout )
 if reviewer_enabled kiro; then REQUIRED_TOOLS+=( kiro-cli ); fi
 if reviewer_enabled codex; then REQUIRED_TOOLS+=( codex ); fi
-if reviewer_enabled gemini || reviewer_enabled gemini-pro; then REQUIRED_TOOLS+=( agy ); fi
+if reviewer_enabled gemini; then REQUIRED_TOOLS+=( agy ); fi
 for t in "${REQUIRED_TOOLS[@]}"; do
   command -v "$t" >/dev/null && continue
   echo "missing tool: $t" >&2
   case "$t" in
     kiro-cli) echo "  (kiro reviewer; skip it with --models '{\"reviewers\":{\"kiro\":{\"enabled\":false}}}')" >&2 ;;
     codex)    echo "  (codex reviewer; skip it with --models '{\"reviewers\":{\"codex\":{\"enabled\":false}}}')" >&2 ;;
-    agy)      echo "  (gemini + gemini-pro reviewers; skip them with --models '{\"reviewers\":{\"gemini\":{\"enabled\":false},\"gemini-pro\":{\"enabled\":false}}}')" >&2 ;;
+    agy)      echo "  (gemini reviewer; skip it with --models '{\"reviewers\":{\"gemini\":{\"enabled\":false}}}')" >&2 ;;
   esac
   exit 1
 done
