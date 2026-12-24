@@ -20,6 +20,19 @@ GROK_LOCKDOWN=(
   --disable-web-search --no-subagents --no-memory
   --sandbox read-only
 )
+# Must finish within the caller's 30 s `timeout -k` grace.
+grok_terminated() {
+  trap '' INT TERM
+  if [ -n "$pid" ]; then
+    kill "$pid" 2>/dev/null
+    for _ in {1..15}; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+    kill -9 "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null
+  fi
+  : > "$out_md"
+  echo "grok-review.sh: terminated before grok finished" >> "$out_err"
+  exit 143
+}
 grok_review() {
   if [ "$#" -ne 5 ]; then
     echo "usage: grok-review.sh <model> <effort> <prompt> <out_md> <out_err>" >&2
@@ -32,7 +45,7 @@ grok_review() {
   work=$(mktemp -d) || { echo "grok-review.sh: mktemp failed" > "$out_err"; exit 1; }
   pid=
   trap 'rm -rf "$work"' EXIT
-  trap 'if [ -n "$pid" ]; then kill "$pid" 2>/dev/null; wait "$pid"; fi; : > "$out_md"; echo "grok-review.sh: terminated before grok finished" >> "$out_err"; exit 143' INT TERM
+  trap 'grok_terminated' INT TERM
   cd "$work" || exit 1
 
   env "${GROK_ENV[@]}" grok -p "$prompt" -m "$model" --reasoning-effort "$effort" "${GROK_LOCKDOWN[@]}" \

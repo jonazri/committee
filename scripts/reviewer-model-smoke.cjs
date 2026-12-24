@@ -140,10 +140,11 @@ printf 'grok review\\n'
     const dir = path.join(scratch, `fail-${name}`), out = path.join(dir, 'grok.md'), err = path.join(dir, 'grok.err');
     fs.mkdirSync(dir);
     fs.writeFileSync(path.join(dir, 'grok'), `#!/usr/bin/env bash\n${stub}\n`, { mode: 0o755 });
-    const result = spawnSync('timeout', ['-k', '5', bound, 'bash', path.join(promptsDir, 'grok-review.sh'), 'grok-4.7', 'high', 'review', out, err], {
+    const result = spawnSync('timeout', ['-k', '30', bound, 'bash', path.join(promptsDir, 'grok-review.sh'), 'grok-4.7', 'high', 'review', out, err], {
       encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TMPDIR: tempDir },
     });
     assert.equal(fs.readFileSync(out, 'utf8'), '', `${name}: no partial review may remain`);
+    assert.deepEqual(fs.readdirSync(tempDir), [], `${name}: grok work dir must be cleaned`);
     return { status: result.status, err: fs.readFileSync(err, 'utf8') };
   }
   let failed = grokFailure('nonzero', 'echo partial; exit 3');
@@ -152,9 +153,11 @@ printf 'grok review\\n'
   failed = grokFailure('empty', 'exit 0');
   assert.equal(failed.status, 0);
   assert.match(failed.err, /empty output/);
-  failed = grokFailure('timeout', 'echo partial; exec sleep 30', '1');
-  assert.equal(failed.status, 124);
-  assert.match(failed.err, /terminated before grok finished/);
+  for (const [name, stub] of [['timeout', 'echo partial; exec sleep 60'], ['stubborn', "trap '' TERM; echo partial; exec sleep 60"]]) {
+    failed = grokFailure(name, stub, '1');
+    assert.equal(failed.status, 124, name);
+    assert.match(failed.err, /terminated before grok finished/);
+  }
 
   const flag = (argv, name) => argv[argv.indexOf(name) + 1];
   for (const trust of ['auto', 'read-only']) {
