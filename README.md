@@ -44,6 +44,8 @@ agy            # run once interactively to complete OAuth, then exit
 # Grok reviewer — xAI Grok Build CLI
 # Install per https://github.com/xai-org/grok-build, then:
 grok login
+# On Linux and WSL its sandbox also needs bubblewrap:
+sudo apt install -y bubblewrap
 
 # Claude — already running if you're in Claude Code
 ```
@@ -64,7 +66,7 @@ Keep the cloned repo around — the skills are symlinked into it. To update, `gi
 
 ### Windows
 
-Install from PowerShell with `.\install.ps1 [-ConfigDir <dir>,...]` (same targets and allow rule as `install.sh`; the symlinks need an elevated shell, or PowerShell 7+ with Developer Mode on). `/committee-loop` runs its detached loop inside **WSL**, because tmux has no native Windows build: invoke it from Claude Code as usual (Git Bash), and `spawn.sh` re-executes itself in WSL. Inside WSL you need `tmux`, `git`, `node`, `claude`, and the reviewer CLIs you want (`kiro-cli`, a Linux build of `codex`, `agy`, `grok`), each logged in from WSL, plus this repo's `./install.sh` run inside WSL, the `ralph-loop` and `superpowers` plugins in WSL's Claude Code, and a WSL git `user.name` / `user.email`. Disable reviewers you don't have with `--models` (e.g. `{"reviewers":{"gemini":{"enabled":false}}}`). Before the first run, start `claude --dangerously-skip-permissions` once inside WSL and accept the Bypass Permissions disclaimer. Details: the "Windows (via WSL)" notes in `.claude/skills/committee-loop/SKILL.md`.
+Install from PowerShell with `.\install.ps1 [-ConfigDir <dir>,...]` (same targets and allow rule as `install.sh`; the symlinks need an elevated shell, or PowerShell 7+ with Developer Mode on). `/committee-loop` runs its detached loop inside **WSL**, because tmux has no native Windows build: invoke it from Claude Code as usual (Git Bash), and `spawn.sh` re-executes itself in WSL. Inside WSL you need `tmux`, `git`, `node`, `claude`, and the reviewer CLIs you want (`kiro-cli`, a Linux build of `codex`, `agy`, `grok`), each logged in from WSL, `bubblewrap` if you use `grok`, plus this repo's `./install.sh` run inside WSL, the `ralph-loop` and `superpowers` plugins in WSL's Claude Code, and a WSL git `user.name` / `user.email`. Disable reviewers you don't have with `--models` (e.g. `{"reviewers":{"gemini":{"enabled":false}}}`). Before the first run, start `claude --dangerously-skip-permissions` once inside WSL and accept the Bypass Permissions disclaimer. Details: the "Windows (via WSL)" notes in `.claude/skills/committee-loop/SKILL.md`.
 
 ## Usage
 
@@ -159,7 +161,6 @@ If you prefer granular permissions instead of a blanket allow:
       "Bash(codex:*)",
       "Bash(kiro-cli:*)",
       "Bash(agy:*)",
-      "Bash(grok:*)",
       "Bash(gh:*)",
       "Bash(wc:*)",
       "Bash(mktemp:*)",
@@ -172,7 +173,7 @@ If you prefer granular permissions instead of a blanket allow:
 }
 ```
 
-Note: Even with granular permissions, compound shell commands (pipelines, loops) may still trigger prompts. `Bash(*:*)` is recommended.
+Note: Even with granular permissions, compound shell commands (pipelines, loops) may still trigger prompts, and so do the Gemini and Grok reviewers, which run through `bash` helper scripts. `Bash(*:*)` is recommended.
 
 ## Output Format
 
@@ -243,7 +244,7 @@ Codex is the bottleneck. The workflow's Codex reviewer overrides to `model_reaso
 ## Security Considerations
 
 - **Reviewers cannot write or execute in either mode**: Kiro always uses `--trust-tools=fs_read` (no shell) and the Gemini reviewer runs `agy` under a fail-closed per-run-`HOME` `permissions.allow`/`permissions.deny` lockdown with **no** `--dangerously-skip-permissions`. On agy 1.1.6 the four repo-context read tools must be explicitly allowed; both modes still deny `write_file`/`edit_file`/`replace`/`command`/`run_command` (writes + shell).
-- **Grok** runs `grok -p` through `prompts/grok-review.sh`: from an empty directory outside the reviewed repo (so the repo's MCP servers, hooks and skills never load), with grok's Claude/Cursor imports and managed MCP turned off, `dontAsk` permissions, only `read_file`/`grep`/`list_dir`, deny rules for MCP calls, shell, edits, writes and web fetch, and `--sandbox read-only` (bubblewrap on Linux) — identical in both modes. Its reads are not confined either, so the same review-output exfil risk applies.
+- **Grok** runs `grok -p` through `prompts/grok-review.sh`: from an empty directory outside the reviewed repo (so the repo's MCP servers, hooks and skills never load), with grok's Claude/Cursor imports and managed MCP turned off (MCP servers and hooks configured in `~/.grok` itself still load; their MCP tools cannot be called), `dontAsk` permissions, only `read_file`/`grep`/`list_dir`, deny rules for MCP calls, shell, edits, writes and web fetch, and `--sandbox read-only` (bubblewrap on Linux) — identical in both modes. Its reads are not confined either, so the same review-output exfil risk applies.
 - **Read-only mode** (default) additionally denies the network/URL exfil tools (`read_url`/`fetch`/`web_search`/`browser_action`) and runs Codex `--sandbox read-only`. Repo reads (`read_file`/`view_file`/`grep_search`/`list_dir`) are explicitly ALLOWED, so this is *safer for untrusted content*, NOT a zero-tool sandbox. **Not exfil-safe:** `agy`'s reads are not filesystem-confined, so a prompt-injected reviewer can read local files (incl. `~/.gemini` creds) and echo them into the review output (accepted risk); the network denials only close the *network* exfil channel.
 - **Auto Mode** (explicit opt-in, trusted content only): relaxes the lockdown so the Gemini reviewer may use the network and Codex follows your `~/.codex/config.toml` sandbox (Codex is the only reviewer that could write, and only if you widened that config). Because auto allows the network, a prompt-injected read could be POSTed to a URL — use only for reviewing content you trust.
 - **Gemini staged input and `@` tokens**: agy 1.1.1+ ignores stdin when `-p` also supplies a prompt, so the helper stages the fenced artifact under its per-run HOME and tells `read_file` to load it. Any `@path` in that artifact can trigger another unconfined read. In both modes writes/shell are denied, so an `@`-read can't become a write/commit; in read-only the network is denied too, so it can't be fetched to a URL (but can still be echoed into the review output — accepted risk). In auto mode the network is allowed, so an `@`-read could also be POSTed to a URL (accepted trusted-content risk).

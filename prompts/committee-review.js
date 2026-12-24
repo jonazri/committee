@@ -79,7 +79,7 @@ const codexEffort = safeTok(a.codexEffort, /^[a-z]+$/) || 'high'
 const codexModel = safeTok(a.codexModel, MODEL_RE) || 'gpt-6.3-astra'
 const kiroModel = safeTok(a.kiroModel, MODEL_RE) || 'claude-opus-5.5'
 const grokModel = safeTok(a.grokModel, MODEL_RE) || 'grok-4.7'
-const grokEffort = safeTok(a.grokEffort, /^[a-z]+$/) || 'high'
+const grokEffort = safeTok(a.grokEffort, /^(low|medium|high|xhigh)$/) || 'high'
 const codexCfg = `-c model_reasoning_effort=${codexEffort} -c model=${codexModel}`
 const geminiModel = safeTok(a.geminiModel, MODEL_RE)             // --gemini-model override
 const geminiOverridden = !!geminiModel                            // explicit pin suppresses the Neon→Hydrogen retry
@@ -323,10 +323,10 @@ Parse the output into findings. If it errors or returns nothing, set ran_ok=fals
 // Grok runs read-only in BOTH trust modes; prompts/grok-review.sh holds the lockdown.
 const grokPrompt = `Run the Grok CLI to review.
 Run as ONE Bash invocation with run_in_background: true and wait for its task-completion notification — the foreground Bash budget caps at 600000 ms, below this reviewer's 1200 s bound, so the shell's own \`timeout 1200\` must be the operative cap:
-  timeout -k 30 1200 bash ${shq(a.promptsDir)}/grok-review.sh ${shq(grokModel)} ${shq(grokEffort)} ${shq(`Read '${a.diffPath}' (the diff; see '${a.diffStatPath}' for a file-level summary) and review it. The reviewed repository is at '${projectRoot}'; read its files by absolute path. ${cliFraming}`)} ${shq(`${a.sessionDir}/grok.md`)} ${shq(`${a.sessionDir}/grok.err`)}
+  timeout -k 30 1200 bash ${shq(a.promptsDir)}/grok-review.sh ${shq(grokModel)} ${shq(grokEffort)} ${shq(`Read '${a.diffPath}' (the diff; see '${a.diffStatPath}' for a file-level summary) and review it. The reviewed repository is at '${projectRoot}'; read its files by absolute path. If you cannot read the diff file, say so and do not pretend to have reviewed it. ${cliFraming}`)} ${shq(`${a.sessionDir}/grok.md`)} ${shq(`${a.sessionDir}/grok.err`)}
 ${specNote}
 ${staticNote}
-Parse the output into findings. If it errors or returns nothing, set ran_ok=false with the reason from ${a.sessionDir}/grok.err (a \`timeout\` kill — exit 124 — is an error: do NOT parse a partial grok.md).`
+Parse the output into findings. If it errors or returns nothing, set ran_ok=false with the reason from ${a.sessionDir}/grok.err (a \`timeout\` kill — exit 124 — is an error: do NOT parse a partial grok.md). If grok.md is non-empty but clearly NOT a review (e.g. it says the diff could not be read), set ran_ok=false and quote what it says as the reason.`
 
 // ── Gemini reviewer via the Antigravity CLI (agy) ──────────────────────────
 // gemini-cli is deprecated for Code Assist individuals (IneligibleTierError → migrate to

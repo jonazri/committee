@@ -31,7 +31,7 @@ trap cleanup EXIT INT TERM
 export HOME="$TMP/home"
 mkdir -p "$HOME/.claude/plugins/ralph-loop" "$HOME/.claude/skills/committee" \
   "$HOME/.claude/plugins/superpowers/skills/receiving-code-review" "$TMP/bin" "$TMP/winbin"
-for t in codex agy grok; do printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/$t"; chmod +x "$TMP/bin/$t"; done
+for t in codex agy grok bwrap; do printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/$t"; chmod +x "$TMP/bin/$t"; done
 cat > "$TMP/bin/claude" <<'STUB'
 #!/usr/bin/env bash
 [ "${1:-}" = --help ] && { echo "  --effort <level>"; exit 0; }
@@ -190,8 +190,9 @@ run ready "$P_ALL" "$TMP/m12" --models '{"reviewers":{"claude":{"enabled":false}
 run ready "$P_ALL" "$TMP/m13" --models '{"reviewers":{"claude":{"enabled":false},"codex":{"enabled":false},"kiro":{"enabled":false},"gemini":{"enabled":false},"grok":{"enabled":false},"fable":{"enabled":true}}}' docs/h.md; check "$?" 1 "--models with only fable enabled rejected (no quorum, no iter-1 reviewer)"
 run ready "$P_ALL" "$TMP/m16" --models '{"reviewers":{"claude":{"enabled":false},"codex":{"enabled":false},"kiro":{"enabled":false}}}' docs/h.md; check "$?" 1 "--models leaving only gemini + grok rejected (no iter-1 reviewer)"
 run ready "$P_ALL" "$TMP/m17" --models '{"reviewers":{"codex":{"enabled":false},"kiro":{"enabled":false},"grok":{"enabled":false}}}' docs/h.md; check "$?" 0 "--models with claude + gemini accepted"
-run ready "$P_ALL" "$TMP/m18" --models '{"reviewers":{"grok":{"model":"grok-4.6","effort":"xhigh"}}}' docs/h.md; check "$?" 0 "--models grok model + effort accepted"
-run ready "$P_ALL" "$TMP/m19" --models '{"reviewers":{"grok":{"effort":"High"}}}' docs/h.md; check "$?" 1 "--models non-lowercase grok effort rejected"
+run ready "$P_ALL" "$TMP/m20" --models '{"reviewers":{"grok":{"model":"grok-4.6","effort":"xhigh"}}}' docs/h.md; check "$?" 0 "--models grok model + effort accepted"
+run ready "$P_ALL" "$TMP/m21" --models '{"reviewers":{"grok":{"effort":"High"}}}' docs/h.md; check "$?" 1 "--models non-lowercase grok effort rejected"
+run ready "$P_ALL" "$TMP/m22" --models '{"reviewers":{"grok":{"effort":"max"}}}' docs/h.md; check "$?" 1 "--models grok effort outside its levels rejected"
 
 [ "$fail" = 0 ] && note "ALL WSL-SMOKE CHECKS PASSED" || note "WSL-SMOKE CHECKS FAILED"
 exit "$fail"

@@ -71,7 +71,7 @@ case "$(uname -s 2>/dev/null)" in
     if [ "${COMMITTEE_WSL:-auto}" != off ]; then
       command -v wsl.exe >/dev/null 2>&1 || {
         echo "committee-loop on Windows runs inside WSL, but wsl.exe was not found." >&2
-        echo "Install WSL (wsl --install) with tmux, git, node, claude, kiro-cli, codex, agy and grok inside it." >&2
+        echo "Install WSL (wsl --install) with tmux, git, node, claude, kiro-cli, codex, agy, grok and bubblewrap inside it." >&2
         exit 1
       }
       # A linked worktree made by Git for Windows points at its git dir with a drive path
@@ -201,6 +201,7 @@ if [ -n "$MODELS_JSON" ]; then
       // reviewer, not a gemini binary), which map 1:1 onto workflow args. See inner-agent.md
       // <operator_model_overrides>.
       const s = s0 || {}; chk(s.model, "reviewers." + k + ".model"); chkEff(s.effort, "reviewers." + k + ".effort");
+      if (k === "grok" && s.effort != null && !["low","medium","high","xhigh"].includes(s.effort)) { console.error("reviewers.grok.effort must be low, medium, high or xhigh"); process.exit(1) }
       if (s.enabled != null && typeof s.enabled !== "boolean") { console.error("reviewers." + k + ".enabled must be true/false"); process.exit(1) }
       if (s.policy != null && !["pin","adaptive"].includes(s.policy)) { console.error("reviewers." + k + ".policy must be \"pin\" or \"adaptive\""); process.exit(1) }
     }
@@ -266,7 +267,10 @@ REQUIRED_TOOLS=( tmux claude git realpath sha256sum timeout )
 if reviewer_enabled kiro; then REQUIRED_TOOLS+=( kiro-cli ); fi
 if reviewer_enabled codex; then REQUIRED_TOOLS+=( codex ); fi
 if reviewer_enabled gemini; then REQUIRED_TOOLS+=( agy ); fi
-if reviewer_enabled grok; then REQUIRED_TOOLS+=( grok ); fi
+if reviewer_enabled grok; then
+  REQUIRED_TOOLS+=( grok )
+  [ "$(uname -s)" != Linux ] || REQUIRED_TOOLS+=( bwrap )
+fi
 for t in "${REQUIRED_TOOLS[@]}"; do
   command -v "$t" >/dev/null && continue
   echo "missing tool: $t" >&2
@@ -274,6 +278,7 @@ for t in "${REQUIRED_TOOLS[@]}"; do
     kiro-cli) echo "  (kiro reviewer; skip it with --models '{\"reviewers\":{\"kiro\":{\"enabled\":false}}}')" >&2 ;;
     codex)    echo "  (codex reviewer; skip it with --models '{\"reviewers\":{\"codex\":{\"enabled\":false}}}')" >&2 ;;
     agy)      echo "  (gemini reviewer; skip it with --models '{\"reviewers\":{\"gemini\":{\"enabled\":false}}}')" >&2 ;;
+    bwrap)    echo "  (install bubblewrap for the grok reviewer's sandbox, or skip it with --models '{\"reviewers\":{\"grok\":{\"enabled\":false}}}')" >&2 ;;
     grok)     echo "  (grok reviewer; skip it with --models '{\"reviewers\":{\"grok\":{\"enabled\":false}}}')" >&2 ;;
   esac
   exit 1

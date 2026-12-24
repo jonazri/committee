@@ -91,6 +91,7 @@ fi
       assert.match(calls['review:Gemini'].prompt, /'gemini-4-neon-high'/);
       assert.equal(calls['review:Gemini-Pro'], undefined, 'single Gemini slot');
       assert.match(calls['review:Grok'].prompt, /grok-review\.sh 'grok-4\.7' 'high' /);
+      assert.match(calls['review:Grok'].prompt, /clearly NOT a review .* set ran_ok=false/);
     }
   }
   const neon = 'gemini-4-neon-high', hydrogen = 'gemini-4-hydrogen-high';
@@ -159,12 +160,26 @@ printf 'grok review\\n'
     assert.match(failed.err, /terminated before grok finished/);
   }
 
+  const helper = path.join(promptsDir, 'grok-review.sh'), relDir = path.join(scratch, 'relative');
+  fs.mkdirSync(relDir);
+  const helperEnv = extra => ({ ...process.env, PATH: `${grokBin}:${process.env.PATH}`, TMPDIR: tempDir,
+    GROK_ARGV: grokArgvFile, GROK_CWD: grokCwdFile, GROK_ENVF: grokEnvFile, ...extra });
+  let direct = spawnSync('bash', [helper, 'grok-4.7', 'high', 'review', 'out.md', 'out.err'], { encoding: 'utf8', cwd: relDir, env: helperEnv() });
+  assert.equal(direct.status, 0, direct.stderr);
+  assert.match(fs.readFileSync(path.join(relDir, 'out.md'), 'utf8'), /grok review/, 'relative output paths must resolve from the caller cwd');
+  fs.writeFileSync(path.join(relDir, 'out.err'), 'stale\n');
+  direct = spawnSync('bash', [helper, 'grok-4.7', 'high', 'review', 'out.md', 'out.err'], { encoding: 'utf8', cwd: relDir, env: helperEnv({ TMPDIR: path.join(scratch, 'missing') }) });
+  assert.equal(direct.status, 1);
+  assert.equal(fs.readFileSync(path.join(relDir, 'out.md'), 'utf8'), '', 'a setup failure must clear the previous review');
+  assert.equal(fs.readFileSync(path.join(relDir, 'out.err'), 'utf8'), 'grok-review.sh: mktemp failed\n');
+
   const flag = (argv, name) => argv[argv.indexOf(name) + 1];
   for (const trust of ['auto', 'read-only']) {
     const argv = await grokArgv({ trust });
     assert.equal(argv[0], '-p');
     assert(argv[1].startsWith(`Read '${path.join(sessionDir, 'diff.txt')}'`), argv[1]);
     assert.match(argv[1], /REVIEWER, not an implementer/);
+    assert.match(argv[1], /If you cannot read the diff file, say so/);
     assert(argv[1].includes(`The reviewed repository is at '${projectRoot}'`), argv[1]);
     assert.equal(flag(argv, '--permission-mode'), 'dontAsk');
     assert.equal(flag(argv, '--output-format'), 'plain');
@@ -181,9 +196,11 @@ printf 'grok review\\n'
   let argv = await grokArgv({ grokModel: 'grok-4.6', grokEffort: 'xhigh' });
   assert.equal(flag(argv, '-m'), 'grok-4.6');
   assert.equal(flag(argv, '--reasoning-effort'), 'xhigh');
-  argv = await grokArgv({ grokModel: '$(touch PWN)', grokEffort: 'High' });
-  assert.equal(flag(argv, '-m'), 'grok-4.7');
-  assert.equal(flag(argv, '--reasoning-effort'), 'high');
+  for (const grokEffort of ['High', 'max']) {
+    argv = await grokArgv({ grokModel: '$(touch PWN)', grokEffort });
+    assert.equal(flag(argv, '-m'), 'grok-4.7');
+    assert.equal(flag(argv, '--reasoning-effort'), 'high');
+  }
   console.log('PASS: model pins, defaults, scope/trust dispatch, executable Gemini retry routing, lens carrier, and Grok lockdown argv');
 })().catch(error => { console.error(error); process.exitCode = 1; })
   .finally(() => fs.rmSync(scratch, { recursive: true, force: true }));
