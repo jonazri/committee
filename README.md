@@ -147,7 +147,7 @@ Add these to your project's `.claude/settings.local.json` for smooth operation (
 }
 ```
 
-This allows all Bash commands for this project. Committee's workflow agents run `git`, `codex`, `kiro-cli`, `agy`, `cat`, `mktemp`, `rm`, and other standard commands. Without a broad permission, you'll get frequent approval prompts — especially from the CLI reviewer invocations.
+This allows all Bash commands for this project. Committee's workflow agents run `git`, `codex`, `kiro-cli`, `agy`, `grok`, `cat`, `mktemp`, `rm`, and other standard commands. Without a broad permission, you'll get frequent approval prompts — especially from the CLI reviewer invocations.
 
 If you prefer granular permissions instead of a blanket allow:
 
@@ -159,6 +159,7 @@ If you prefer granular permissions instead of a blanket allow:
       "Bash(codex:*)",
       "Bash(kiro-cli:*)",
       "Bash(agy:*)",
+      "Bash(grok:*)",
       "Bash(gh:*)",
       "Bash(wc:*)",
       "Bash(mktemp:*)",
@@ -181,7 +182,7 @@ Committee produces a structured markdown report:
 ## Committee Code Review
 
 **Scope:** Feature branch (abc123..def456, 5 files changed)
-**Reviewers:** Claude, Codex, Kiro, Gemini
+**Reviewers:** Claude, Codex, Kiro, Gemini, Grok
 
 ### Critical (Must Fix)
 1. **SQL injection in query builder**

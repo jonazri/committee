@@ -42,7 +42,7 @@ trap cleanup EXIT INT TERM
 export HOME="$TMP/home"
 mkdir -p "$HOME/.claude/plugins/ralph-loop" "$HOME/.claude/skills/committee" \
   "$HOME/.claude/plugins/superpowers/skills/receiving-code-review" "$TMP/bin"
-for t in kiro-cli codex agy; do printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/$t"; chmod +x "$TMP/bin/$t"; done
+for t in kiro-cli codex agy grok; do printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/$t"; chmod +x "$TMP/bin/$t"; done
 cat > "$TMP/bin/claude" <<'STUB'
 #!/usr/bin/env bash
 [ "${1:-}" = --help ] && { echo "  --effort <level>"; exit 0; }

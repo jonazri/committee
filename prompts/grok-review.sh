@@ -32,7 +32,7 @@ grok_review() {
   work=$(mktemp -d) || { echo "grok-review.sh: mktemp failed" > "$out_err"; exit 1; }
   pid=
   trap 'rm -rf "$work"' EXIT
-  trap '[ -n "$pid" ] && kill "$pid" 2>/dev/null; exit 143' INT TERM
+  trap 'if [ -n "$pid" ]; then kill "$pid" 2>/dev/null; wait "$pid"; fi; : > "$out_md"; echo "grok-review.sh: terminated before grok finished" >> "$out_err"; exit 143' INT TERM
   cd "$work" || exit 1
 
   env "${GROK_ENV[@]}" grok -p "$prompt" -m "$model" --reasoning-effort "$effort" "${GROK_LOCKDOWN[@]}" \
@@ -40,7 +40,12 @@ grok_review() {
   pid=$!
   wait "$pid"
   rc=$?
-  [ "$rc" = 0 ] || : > "$out_md"
+  if [ "$rc" != 0 ]; then
+    : > "$out_md"
+    echo "grok exited non-zero ($rc)" >> "$out_err"
+  elif [ ! -s "$out_md" ]; then
+    echo "grok exited 0 but produced empty output" >> "$out_err"
+  fi
   exit "$rc"
 }
 

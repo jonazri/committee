@@ -71,7 +71,7 @@ case "$(uname -s 2>/dev/null)" in
     if [ "${COMMITTEE_WSL:-auto}" != off ]; then
       command -v wsl.exe >/dev/null 2>&1 || {
         echo "committee-loop on Windows runs inside WSL, but wsl.exe was not found." >&2
-        echo "Install WSL (wsl --install) with tmux, git, node, claude, kiro-cli, codex and agy inside it." >&2
+        echo "Install WSL (wsl --install) with tmux, git, node, claude, kiro-cli, codex, agy and grok inside it." >&2
         exit 1
       }
       # A linked worktree made by Git for Windows points at its git dir with a drive path
