@@ -71,7 +71,7 @@ case "$(uname -s 2>/dev/null)" in
     if [ "${COMMITTEE_WSL:-auto}" != off ]; then
       command -v wsl.exe >/dev/null 2>&1 || {
         echo "committee-loop on Windows runs inside WSL, but wsl.exe was not found." >&2
-        echo "Install WSL (wsl --install) with tmux, git, node, claude, kiro-cli, codex and agy inside it." >&2
+        echo "Install WSL (wsl --install) with tmux, git, node, claude, kiro-cli, codex, agy, grok and bubblewrap inside it." >&2
         exit 1
       }
       # A linked worktree made by Git for Windows points at its git dir with a drive path
@@ -190,17 +190,18 @@ if [ -n "$MODELS_JSON" ]; then
     const ia = cfg.innerAgent || {}; chk(ia.model, "innerAgent.model"); chkEff(ia.effort, "innerAgent.effort");
     const rv = cfg.reviewers || {};
     if (typeof rv !== "object" || Array.isArray(rv)) { console.error("reviewers must be a JSON object"); process.exit(1) }
-    // `fable` is the opt-in 5th reviewer (enabled:false-by-absence, unlike the four defaults);
+    // `fable` is the opt-in 6th reviewer (enabled:false-by-absence, unlike the five defaults);
     // the inner agent maps reviewers.fable.{enabled,model} onto /committee --reviewers/--fable-model.
-    const known = ["claude","codex","kiro","gemini","fable"];
+    const known = ["claude","codex","kiro","gemini","grok","fable"];
     for (const [k, s0] of Object.entries(rv)) {
       if (!known.includes(k)) { console.error("unknown reviewer key: " + k + " (expected one of " + known.join(", ") + ", lowercase)"); process.exit(1) }
       // NOTE: reviewers.claude.model is validated here but reaches the workflow INDIRECTLY —
       // the inner agent translates it into /committee --reviewer-model=<v> (-> reviewerModel),
-      // unlike the codex/gemini model keys (the gemini key drives the agy-backed
+      // unlike the codex/gemini/grok model keys (the gemini key drives the agy-backed
       // reviewer, not a gemini binary), which map 1:1 onto workflow args. See inner-agent.md
       // <operator_model_overrides>.
       const s = s0 || {}; chk(s.model, "reviewers." + k + ".model"); chkEff(s.effort, "reviewers." + k + ".effort");
+      if (k === "grok" && s.effort != null && !["low","medium","high","xhigh"].includes(s.effort)) { console.error("reviewers.grok.effort must be low, medium, high or xhigh"); process.exit(1) }
       if (s.enabled != null && typeof s.enabled !== "boolean") { console.error("reviewers." + k + ".enabled must be true/false"); process.exit(1) }
       if (s.policy != null && !["pin","adaptive"].includes(s.policy)) { console.error("reviewers." + k + ".policy must be \"pin\" or \"adaptive\""); process.exit(1) }
     }
@@ -252,7 +253,7 @@ for i in "${!TARGET_FILES[@]}"; do
 done
 
 # Reviewer CLIs are only required for reviewers this run actually uses — `--models` can
-# disable kiro / codex / gemini (`{"enabled": false}`), and gemini
+# disable kiro / codex / gemini / grok (`{"enabled": false}`), and gemini
 # is agy-backed. Core tools are always required.
 DISABLED_REVIEWERS=""
 if [ -n "$MODELS_JSON" ]; then
@@ -266,6 +267,10 @@ REQUIRED_TOOLS=( tmux claude git realpath sha256sum timeout )
 if reviewer_enabled kiro; then REQUIRED_TOOLS+=( kiro-cli ); fi
 if reviewer_enabled codex; then REQUIRED_TOOLS+=( codex ); fi
 if reviewer_enabled gemini; then REQUIRED_TOOLS+=( agy ); fi
+if reviewer_enabled grok; then
+  REQUIRED_TOOLS+=( grok )
+  [ "$(uname -s)" != Linux ] || REQUIRED_TOOLS+=( bwrap )
+fi
 for t in "${REQUIRED_TOOLS[@]}"; do
   command -v "$t" >/dev/null && continue
   echo "missing tool: $t" >&2
@@ -273,6 +278,8 @@ for t in "${REQUIRED_TOOLS[@]}"; do
     kiro-cli) echo "  (kiro reviewer; skip it with --models '{\"reviewers\":{\"kiro\":{\"enabled\":false}}}')" >&2 ;;
     codex)    echo "  (codex reviewer; skip it with --models '{\"reviewers\":{\"codex\":{\"enabled\":false}}}')" >&2 ;;
     agy)      echo "  (gemini reviewer; skip it with --models '{\"reviewers\":{\"gemini\":{\"enabled\":false}}}')" >&2 ;;
+    bwrap)    echo "  (install bubblewrap for the grok reviewer's sandbox, or skip it with --models '{\"reviewers\":{\"grok\":{\"enabled\":false}}}')" >&2 ;;
+    grok)     echo "  (grok reviewer; skip it with --models '{\"reviewers\":{\"grok\":{\"enabled\":false}}}')" >&2 ;;
   esac
   exit 1
 done
