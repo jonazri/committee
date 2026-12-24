@@ -39,8 +39,6 @@ grok_review() {
     exit 2
   fi
   local model=$1 effort=$2 prompt=$3 out_md=$4 out_err=$5
-  case "$out_md" in /*) ;; *) out_md=$PWD/$out_md ;; esac
-  case "$out_err" in /*) ;; *) out_err=$PWD/$out_err ;; esac
   : > "$out_err" || { : > "$out_md"; exit 1; }
   : > "$out_md" || { echo "grok-review.sh: cannot write $out_md" >> "$out_err"; exit 1; }
 
@@ -49,10 +47,9 @@ grok_review() {
   pid=
   trap 'rm -rf "$work"' EXIT
   trap 'grok_terminated' INT TERM
-  cd "$work" || { echo "grok-review.sh: cannot enter $work" >> "$out_err"; exit 1; }
 
-  env "${GROK_ENV[@]}" grok -p "$prompt" -m "$model" --reasoning-effort "$effort" "${GROK_LOCKDOWN[@]}" \
-    --output-format plain < /dev/null > "$out_md" 2>> "$out_err" &
+  ( cd "$work" && exec env "${GROK_ENV[@]}" grok -p "$prompt" -m "$model" --reasoning-effort "$effort" "${GROK_LOCKDOWN[@]}" \
+      --output-format plain ) < /dev/null > "$out_md" 2>> "$out_err" &
   pid=$!
   wait "$pid"
   rc=$?
