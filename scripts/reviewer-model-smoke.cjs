@@ -15,6 +15,7 @@ const projectRoot = path.join(scratch, 'reviewed repo');
 const sessionDir = path.join(projectRoot, '.committee/session-test');
 const promptsDir = path.join(scratch, 'prompts');
 const tempDir = path.join(scratch, 'tmp');
+const grokTmp = fs.mkdtempSync(path.join(fs.realpathSync(require('node:os').tmpdir()), 'committee-grok-'));
 const callLog = path.join(scratch, 'model-calls');
 
 async function dispatch(overrides = {}) {
@@ -122,14 +123,14 @@ printf 'grok review\\n'
     const calls = await dispatch(overrides);
     const cmd = calls['review:Grok'].prompt.split('\n').map(line => line.trim()).find(line => line.startsWith('timeout '));
     const result = spawnSync('bash', ['-c', cmd], {
-      encoding: 'utf8', cwd: projectRoot, env: { ...process.env, PATH: `${grokBin}:${process.env.PATH}`, TMPDIR: tempDir,
+      encoding: 'utf8', cwd: projectRoot, env: { ...process.env, PATH: `${grokBin}:${process.env.PATH}`, TMPDIR: grokTmp,
         GROK_ARGV: grokArgvFile, GROK_CWD: grokCwdFile, GROK_ENVF: grokEnvFile },
     });
     assert.equal(result.status, 0, result.stderr);
     assert.match(fs.readFileSync(path.join(sessionDir, 'grok.md'), 'utf8'), /grok review/);
     const cwd = fs.readFileSync(grokCwdFile, 'utf8').trim();
-    assert(cwd.startsWith(tempDir + path.sep), `grok must run outside the reviewed repo: ${cwd}`);
-    assert.deepEqual(fs.readdirSync(tempDir), [], 'grok work dir must be cleaned');
+    assert(cwd.startsWith(grokTmp + path.sep), `grok must run outside the reviewed repo: ${cwd}`);
+    assert.deepEqual(fs.readdirSync(grokTmp), [], 'grok work dir must be cleaned');
     const env = fs.readFileSync(grokEnvFile, 'utf8').trim().split('\n');
     for (const name of ['CLAUDE', 'CURSOR']) for (const cell of ['SKILLS', 'RULES', 'AGENTS', 'MCPS', 'HOOKS']) {
       assert(env.includes(`GROK_${name}_${cell}_ENABLED=0`), `${name} ${cell} compat must be off`);
@@ -142,10 +143,10 @@ printf 'grok review\\n'
     fs.mkdirSync(dir);
     fs.writeFileSync(path.join(dir, 'grok'), `#!/usr/bin/env bash\n${stub}\n`, { mode: 0o755 });
     const result = spawnSync('timeout', ['-k', '30', bound, 'bash', path.join(promptsDir, 'grok-review.sh'), 'grok-4.7', 'high', 'review', out, err], {
-      encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TMPDIR: tempDir },
+      encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TMPDIR: grokTmp },
     });
     assert.equal(fs.readFileSync(out, 'utf8'), '', `${name}: no partial review may remain`);
-    assert.deepEqual(fs.readdirSync(tempDir), [], `${name}: grok work dir must be cleaned`);
+    assert.deepEqual(fs.readdirSync(grokTmp), [], `${name}: grok work dir must be cleaned`);
     return { status: result.status, err: fs.readFileSync(err, 'utf8') };
   }
   let failed = grokFailure('nonzero', 'echo partial; exit 3');
@@ -162,7 +163,7 @@ printf 'grok review\\n'
 
   const helper = path.join(promptsDir, 'grok-review.sh'), relDir = path.join(scratch, 'relative');
   fs.mkdirSync(relDir);
-  const helperEnv = extra => ({ ...process.env, PATH: `${grokBin}:${process.env.PATH}`, TMPDIR: tempDir,
+  const helperEnv = extra => ({ ...process.env, PATH: `${grokBin}:${process.env.PATH}`, TMPDIR: grokTmp,
     GROK_ARGV: grokArgvFile, GROK_CWD: grokCwdFile, GROK_ENVF: grokEnvFile, ...extra });
   let direct = spawnSync('bash', [helper, 'grok-4.7', 'high', 'review', 'out.md', 'out.err'], { encoding: 'utf8', cwd: relDir, env: helperEnv() });
   assert.equal(direct.status, 0, direct.stderr);
@@ -173,6 +174,20 @@ printf 'grok review\\n'
   assert.equal(fs.readFileSync(path.join(relDir, 'out.md'), 'utf8'), '', 'a setup failure must clear the previous review');
   assert.equal(fs.readFileSync(path.join(relDir, 'out.err'), 'utf8'), 'grok-review.sh: mktemp failed\n');
 
+  fs.rmSync(grokCwdFile, { force: true });
+  const repoTmp = path.join(scratch, 'repo-tmp', 'tmp');
+  fs.mkdirSync(repoTmp, { recursive: true });
+  fs.mkdirSync(path.join(scratch, 'repo-tmp', '.git'));
+  const [insideOut, insideErr] = ['inside.md', 'inside.err'].map(name => path.join(scratch, name));
+  const inside = spawnSync('bash', [path.join(promptsDir, 'grok-review.sh'), 'grok-4.7', 'high', 'review', insideOut, insideErr], {
+    encoding: 'utf8', env: { ...process.env, PATH: `${grokBin}:${process.env.PATH}`, TMPDIR: repoTmp,
+      GROK_ARGV: grokArgvFile, GROK_CWD: grokCwdFile, GROK_ENVF: grokEnvFile },
+  });
+  assert.equal(inside.status, 1, 'a temp dir inside a git repo must be refused');
+  assert(!fs.existsSync(grokCwdFile), 'grok must not start inside a git repo');
+  assert.equal(fs.readFileSync(insideOut, 'utf8'), '');
+  assert.match(fs.readFileSync(insideErr, 'utf8'), /set TMPDIR outside it/);
+  assert.deepEqual(fs.readdirSync(repoTmp), [], 'refused work dir must be cleaned');
   const flag = (argv, name) => argv[argv.indexOf(name) + 1];
   for (const trust of ['auto', 'read-only']) {
     const argv = await grokArgv({ trust });
@@ -203,4 +218,4 @@ printf 'grok review\\n'
   }
   console.log('PASS: model pins, defaults, scope/trust dispatch, executable Gemini retry routing, lens carrier, and Grok lockdown argv');
 })().catch(error => { console.error(error); process.exitCode = 1; })
-  .finally(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  .finally(() => { for (const dir of [scratch, grokTmp]) fs.rmSync(dir, { recursive: true, force: true }); });

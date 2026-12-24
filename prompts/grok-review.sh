@@ -47,6 +47,15 @@ grok_review() {
   pid=
   trap 'rm -rf "$work"' EXIT
   trap 'grok_terminated' INT TERM
+  local dir; dir=$(cd "$work" && pwd -P)
+  while :; do
+    if [ -e "$dir/.git" ]; then
+      echo "grok-review.sh: temp dir is inside the git repo $dir; set TMPDIR outside it" >> "$out_err"
+      exit 1
+    fi
+    [ -n "$dir" ] || break
+    dir=${dir%/*}
+  done
 
   ( cd "$work" && exec env "${GROK_ENV[@]}" grok -p "$prompt" -m "$model" --reasoning-effort "$effort" "${GROK_LOCKDOWN[@]}" \
       --output-format plain ) < /dev/null > "$out_md" 2>> "$out_err" &
