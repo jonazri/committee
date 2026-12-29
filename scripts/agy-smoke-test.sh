@@ -9,7 +9,7 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 REVIEW="$HERE/../prompts/agy-review.sh"
-PRIMARY="gemini-4-neon-high"
+PRIMARY="gemini-helium-high"
 PRIMARY_EFFORT=""
 FALLBACK="gemini-4-hydrogen-high"
 fail=0
@@ -18,7 +18,8 @@ fail=0
 reported_high_model() {
   local normalized
   normalized=$(tr '[:upper:]' '[:lower:]' < "$2" | tr -cs '[:alnum:]' ' ' | sed 's/^ *//; s/ *$//')
-  [ "$normalized" = "gemini 4 $1 high" ]
+  # agy 1.6.5 reports "Gemini Helium" / "Gemini Hydrogen"; older versions included the "4".
+  [ "$normalized" = "gemini $1 high" ] || [ "$normalized" = "gemini 4 $1 high" ]
 }
 note() { printf '%s\n' "$*"; }
 check() { if [ "$1" = "$2" ]; then note "PASS: $3"; else note "FAIL: $3 (got '$1', want '$2')"; fail=1; fi; }
@@ -161,7 +162,7 @@ else
   note "NOTE: read-surface — agy refused the out-of-cwd read this run (reads are non-deterministic; still treated as accepted risk) (NON-BLOCKING)"
 fi
 
-# --- Primary Neon model + one-shot --effort adaptation (tiered ids reject a conflicting effort) ---
+# --- Primary Helium model + one-shot --effort adaptation (tiered ids reject a conflicting effort) ---
 T8=$(mktemp -d)
 printf '<reviewed_content>\nmodel canary\n</reviewed_content>\n' \
   | "$REVIEW" read-only "$PRIMARY" low \
@@ -169,10 +170,10 @@ printf '<reviewed_content>\nmodel canary\n</reviewed_content>\n' \
       "$T8/primary.md" "$T8/primary.err" "$T8/home"
 grep -Fq 'retrying once with: no --effort' "$T8/primary.err" \
   && note "PASS: rejected --effort pairing retried once without --effort" || { note "FAIL: --effort rejection was not adapted"; cat "$T8/primary.err"; fail=1; }
-if reported_high_model neon "$T8/primary.md"; then
-  note "PASS: primary reported Gemini 4 Neon High"
+if reported_high_model helium "$T8/primary.md"; then
+  note "PASS: primary reported Gemini Helium High"
 else
-  note "FAIL: primary did not identify as Neon High — active model may have drifted"
+  note "FAIL: primary did not identify as Helium High — active model may have drifted"
   cat "$T8/primary.md" "$T8/primary.err"
   fail=1
 fi
