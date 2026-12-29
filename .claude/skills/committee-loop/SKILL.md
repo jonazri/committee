@@ -98,7 +98,7 @@ If the user's request specifies model choices for this run — e.g. *"only use o
     "codex":      { "model": "gpt-6.2-sol", "effort": "xhigh" },
     "kiro":       { "model": "claude-opus-5.5", "enabled": false },
     "grok":       { "model": "grok-4.7", "effort": "xhigh" },
-    "gemini":     { "model": "gemini-helium-high" },
+    "gemini":     { "model": "gemini-4-neon-high" },
     "fable":      { "enabled": true, "model": "fable" }
   },
   "verifier": { "model": "sonnet" }

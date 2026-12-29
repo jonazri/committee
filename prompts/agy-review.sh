@@ -2,8 +2,8 @@
 # Run one Antigravity (agy) CLI reviewer for committee.
 #   Usage: agy-review.sh <mode> <model> <effort> <prompt> <out_md> <out_err> <home_base>
 #     mode       : auto | read-only
-#     model      : agy model id or display name (e.g. gemini-4-hydrogen-high, gemini-helium-high,
-#                  "Gemini Helium (High)"), or legacy @flash = the newest gemini-<ver>-flash-high id
+#     model      : agy model id or display name (e.g. gemini-4-hydrogen-high, gemini-4-neon-high,
+#                  "Gemini 4 Neon (High)"), or legacy @flash = the newest gemini-<ver>-flash-high id
 #                  listed by `agy models` (falls back to $AGY_FLASH_FALLBACK)
 #     effort     : low | medium | high | empty (empty omits --effort). Tiered ids and display names
 #                  encode their tier; if agy rejects the model/effort pairing, the helper retries once

@@ -68,7 +68,7 @@ set -eu
 cat >/dev/null
 printf '%s\\n' "$2" >> "$MODEL_CALL_LOG"
 : > "$5"; : > "$6"
-if [ "$2" = gemini-4-hydrogen-high ] || [ "$NEON_RESULT" = review ]; then
+if [ "$2" = gemini-helium-high ] || [ "$NEON_RESULT" = review ]; then
   printf 'review findings\\n' > "$5"
 elif [ "$NEON_RESULT" = non-review ]; then
   printf 'No artifact received\\n' > "$5"
@@ -89,16 +89,16 @@ fi
       const calls = await dispatch({ scopeType, trust });
       assert.match(calls['review:Codex'].prompt, /-c model=gpt-6\.3-astra/);
       assert.match(calls['review:Kiro'].prompt, /--model claude-opus-5\.5/);
-      assert.match(calls['review:Gemini'].prompt, /'gemini-helium-high'/);
+      assert.match(calls['review:Gemini'].prompt, /'gemini-4-neon-high'/);
       assert.equal(calls['review:Gemini-Pro'], undefined, 'single Gemini slot');
       assert.match(calls['review:Grok'].prompt, /grok-review\.sh 'grok-4\.7' 'high' /);
       assert.match(calls['review:Grok'].prompt, /clearly NOT a review .* set ran_ok=false/);
     }
   }
-  const helium = 'gemini-helium-high', hydrogen = 'gemini-4-hydrogen-high';
-  await retryCase('empty', null, [helium, hydrogen]);
-  await retryCase('review', null, [helium]);
-  await retryCase('non-review', null, [helium, hydrogen]);
+  const neon = 'gemini-4-neon-high', helium = 'gemini-helium-high';
+  await retryCase('empty', null, [neon, helium]);
+  await retryCase('review', null, [neon]);
+  await retryCase('non-review', null, [neon, helium]);
   await retryCase('empty', 'gemini-4-carbon-high', ['gemini-4-carbon-high']);
   const lensRoot = path.join(scratch, 'lens-repo'), adjudicationsPath = path.join(lensRoot, 'adj.md');
   const LENS = /COVERAGE LENS \(yours alone\)/;

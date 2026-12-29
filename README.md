@@ -15,10 +15,10 @@ Committee runs five reviewers in parallel inside the `committee-review` workflow
 | **Claude** | Latest Claude Opus (`opus`; currently 5.5) | workflow agent (`general-purpose`) + bundled template |
 | **Codex** | GPT-6.3 Astra (`gpt-6.3-astra`) | workflow agent runs `codex review` / `codex exec` |
 | **Kiro** | Claude Opus 5.5 (`claude-opus-5.5`) | workflow agent runs `kiro-cli chat` |
-| **Gemini** | Gemini Helium (High) | workflow agent runs `agy -p --model gemini-helium-high` (Helium→Hydrogen retry at default pin) |
+| **Gemini** | Gemini 4 Neon (High) | workflow agent runs `agy -p --model gemini-4-neon-high` (Neon→Helium retry at default pin) |
 | **Grok** | Grok 4.7 (`grok-4.7`, `high` effort) | workflow agent runs `grok -p` under a read-only lockdown |
 
-Model defaults checked on **2026-12-17** against the installed provider catalogs (Gemini on **2026-12-29**). The Gemini reviewer retries once on `gemini-4-hydrogen-high` if its default Helium call fails. Claude uses the latest `opus` alias; verifiers use `sonnet` (currently 5.5), and the optional sixth reviewer uses `fable` (currently 5.2). See [Claude aliases](https://code.claude.com/docs/en/model-config), [OpenAI models](https://developers.openai.com/api/docs/models), [Kiro models](https://kiro.dev/docs/models/available-models/), [Antigravity models](https://antigravity.google/docs/models), and `grok models`.
+Model defaults checked on **2026-12-17** against the installed provider catalogs. The Gemini reviewer retries once on `gemini-helium-high` if its default Neon call fails, including on accounts without Neon access (e.g. free tier). Claude uses the latest `opus` alias; verifiers use `sonnet` (currently 5.5), and the optional sixth reviewer uses `fable` (currently 5.2). See [Claude aliases](https://code.claude.com/docs/en/model-config), [OpenAI models](https://developers.openai.com/api/docs/models), [Kiro models](https://kiro.dev/docs/models/available-models/), [Antigravity models](https://antigravity.google/docs/models), and `grok models`.
 
 After the reviewers return, the `committee-review` workflow runs **per-reviewer verifiers** in parallel — one agent each, checking that reviewer's claims against the actual codebase — and returns a structured `{ quorum, degraded, perReviewer }` result. Then the `/committee` skill:
 1. **Synthesizes** the verified claims into a deduplicated report with severity ratings, contradiction detection, and a merge verdict
@@ -92,7 +92,7 @@ Optional cross-scope flags (combine with any scope above):
 | `--codex-model=<id>` / `--codex-effort=<level>` | Overrides GPT-6.3 Astra / `high`. |
 | `--kiro-model=<id>` | Overrides `claude-opus-5.5`. |
 | `--grok-model=<id>` / `--grok-effort=<level>` | Overrides `grok-4.7` / `high`. |
-| `--gemini-model=<id>` | Overrides the Helium reviewer; an override disables its Hydrogen retry. |
+| `--gemini-model=<id>` | Overrides the Neon reviewer; an override disables its Helium retry. |
 
 ### File Review (`--files`)
 
@@ -217,7 +217,7 @@ User session
               │     ├── Claude  — general-purpose agent + bundled template
               │     ├── Codex   — agent runs codex review / codex exec
               │     ├── Kiro    — agent runs kiro-cli chat
-              │     ├── Gemini  — agent runs `agy --model gemini-helium-high` (Helium→Hydrogen retry)
+              │     ├── Gemini  — agent runs `agy --model gemini-4-neon-high` (Neon→Helium retry)
               │     └── Grok    — agent runs `grok -p -m grok-4.7` (read-only lockdown)
               ├── Verify stage — one verifier agent per reviewer, streamed as each review completes
               └── returns { quorum, degraded, perReviewer }

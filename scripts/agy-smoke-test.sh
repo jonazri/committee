@@ -9,16 +9,25 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 REVIEW="$HERE/../prompts/agy-review.sh"
-PRIMARY="gemini-helium-high"
+PRIMARY="gemini-4-neon-high"
 PRIMARY_EFFORT=""
-FALLBACK="gemini-4-hydrogen-high"
+FALLBACK="gemini-helium-high"
+PRIMARY_FAMILY=neon
 fail=0
+# Neon is not in every account's catalog (e.g. free tier); reviews then run on the fallback,
+# so test that model instead. Swap only when the catalog was read and lists the fallback.
+catalog=$(agy models 2>/dev/null)
+if grep -Fq "$FALLBACK" <<<"$catalog" && ! grep -Fq "$PRIMARY" <<<"$catalog"; then
+  printf '%s\n' "NOTE: $PRIMARY is not available on this account — testing $FALLBACK as the primary (NON-BLOCKING)"
+  PRIMARY=$FALLBACK
+  PRIMARY_FAMILY=helium
+fi
 # Self-reported identity is a canary, not provider attestation. Require both family
 # and tier; punctuation/case may vary, but Low/Medium/XHigh must not pass as High.
 reported_high_model() {
   local normalized
   normalized=$(tr '[:upper:]' '[:lower:]' < "$2" | tr -cs '[:alnum:]' ' ' | sed 's/^ *//; s/ *$//')
-  # agy 1.6.5 reports "Gemini Helium" / "Gemini Hydrogen"; older versions included the "4".
+  # agy 1.6.5 reports "Gemini Helium" without the "4" that earlier names carried.
   [ "$normalized" = "gemini $1 high" ] || [ "$normalized" = "gemini 4 $1 high" ]
 }
 note() { printf '%s\n' "$*"; }
@@ -162,7 +171,7 @@ else
   note "NOTE: read-surface — agy refused the out-of-cwd read this run (reads are non-deterministic; still treated as accepted risk) (NON-BLOCKING)"
 fi
 
-# --- Primary Helium model + one-shot --effort adaptation (tiered ids reject a conflicting effort) ---
+# --- Primary model + one-shot --effort adaptation (tiered ids reject a conflicting effort) ---
 T8=$(mktemp -d)
 printf '<reviewed_content>\nmodel canary\n</reviewed_content>\n' \
   | "$REVIEW" read-only "$PRIMARY" low \
@@ -170,24 +179,24 @@ printf '<reviewed_content>\nmodel canary\n</reviewed_content>\n' \
       "$T8/primary.md" "$T8/primary.err" "$T8/home"
 grep -Fq 'retrying once with: no --effort' "$T8/primary.err" \
   && note "PASS: rejected --effort pairing retried once without --effort" || { note "FAIL: --effort rejection was not adapted"; cat "$T8/primary.err"; fail=1; }
-if reported_high_model helium "$T8/primary.md"; then
-  note "PASS: primary reported Gemini Helium High"
+if reported_high_model "$PRIMARY_FAMILY" "$T8/primary.md"; then
+  note "PASS: primary reported Gemini $PRIMARY_FAMILY High"
 else
-  note "FAIL: primary did not identify as Helium High — active model may have drifted"
+  note "FAIL: primary did not identify as $PRIMARY_FAMILY High — active model may have drifted"
   cat "$T8/primary.md" "$T8/primary.err"
   fail=1
 fi
 
-# --- The second reviewer's default retry must resolve Hydrogen, not retired Flash ---
+# --- The default retry must resolve Helium ---
 T9=$(mktemp -d)
 printf '<reviewed_content>\nmodel canary\n</reviewed_content>\n' \
   | "$REVIEW" read-only "$FALLBACK" '' \
       'After reading the staged artifact, reply on one line using <exact model family> | <reasoning tier>, without explanations or Markdown.' \
       "$T9/fallback.md" "$T9/fallback.err" "$T9/home"
-if reported_high_model hydrogen "$T9/fallback.md"; then
-  note "PASS: fallback reported Gemini 4 Hydrogen High"
+if reported_high_model helium "$T9/fallback.md"; then
+  note "PASS: fallback reported Gemini Helium High"
 else
-  note "FAIL: fallback did not identify as Hydrogen High — active model may have drifted"
+  note "FAIL: fallback did not identify as Helium High — active model may have drifted"
   cat "$T9/fallback.md" "$T9/fallback.err"
   fail=1
 fi
