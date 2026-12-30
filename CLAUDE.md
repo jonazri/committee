@@ -44,6 +44,7 @@ Optional cross-scope flags (combine with any scope above):
 --verifier-model=opus|sonnet|haiku       # Override the per-reviewer verifier model (default: sonnet)
 --reviewers=claude,codex,...             # Allowlist: run ONLY these reviewers (default: the five standard ones; add `fable` to opt in a 6th Claude-family reviewer)
 --fable-model=<id>                       # Model for the opt-in Fable reviewer (default: fable)
+--timeout-minutes=<n>                    # Limit per CLI attempt for a very large diff, 20–240 (default: Codex 9–10 min, Kiro/Grok 20, Gemini <5)
 --adjudications=<path>                   # Prior-adjudications context file (committee-loop passes this each round); injected into every reviewer+verifier prompt with a "re-raise only with NEW evidence" rule, and one reviewer (Gemini, else Claude) gets an anti-recency coverage lens. Must be an absolute path inside the reviewed repo ([A-Za-z0-9._/-], no ".."); invalid → dropped with a logged warning. Known logged carve-out: native `codex review` scopes (auto-trust commit/branch/uncommitted) can't carry it
 ```
 
@@ -94,7 +95,7 @@ When the [Headroom](https://headroom-docs.vercel.app) CLI (`headroom`) is instal
 
 ## Known Limitations
 
-**Codex slowness** — Codex defaults to `gpt-6.3-astra` (catalog checked 2026-12-17), overridable with `--codex-model`. The workflow's Codex reviewer passes `-c model_reasoning_effort=high` on every invocation to override any higher global default, typically completing in ~3–5 minutes. The Codex command is wrapped in a shell `timeout` of 540s (600s for `--files`/`--plan` scope, since Codex explores auxiliary code to validate feasibility). For large diffs, Codex may still time out — the other 4 reviewers maintain quorum.
+**Codex slowness** — Codex defaults to `gpt-6.3-astra` (catalog checked 2026-12-17), overridable with `--codex-model`. The workflow's Codex reviewer passes `-c model_reasoning_effort=high` on every invocation to override any higher global default, typically completing in ~3–5 minutes. The Codex command is wrapped in a shell `timeout` of 540s (600s for `--files`/`--plan` scope, since Codex explores auxiliary code to validate feasibility). For large diffs, Codex may still time out — the other 4 reviewers maintain quorum. `--timeout-minutes=<n>` (`timeoutMinutes`, 20–240) replaces every CLI reviewer's limit, moves Codex and Gemini to background Bash calls (foreground caps at 600000 ms), and raises the agent cap to fit two Gemini attempts.
 
 **Codex sha_range** — Codex has no native flag for arbitrary SHA ranges. For sha_range (and PR) scope, the workflow uses `codex exec --ephemeral -o FILE` with a heredoc prompt, which lets Codex run `git diff` autonomously. Slower than the native `codex review` flows above because Codex has to explore the range itself — ~5–10 minutes even at `high` effort.
 

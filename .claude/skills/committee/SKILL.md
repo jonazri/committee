@@ -53,12 +53,15 @@ Parse the user's argument (if any) into one of these scopes:
 
   Operator-configurable effort is available for `--codex-effort` (Codex), `--grok-effort` (Grok) and, in committee-loop, the inner-agent's spawn `--effort`. Gemini effort is selected through the tiered model id (e.g. `-flash-high` vs `-flash-low`), not a separate flag. The in-workflow Claude reviewer / verifier expose no per-agent effort knob. These are primarily driven by `committee-loop`'s operator model-override config (`.committee-loop-models.json`); a human can also pass them to a one-shot `/committee`.
 
+- `--timeout-minutes=<n>` → `timeoutMinutes` (a JSON number; whole minutes, 20–240; NOT passed to `prepare.sh`). Time limit for each Codex, Kiro and Grok run and each Gemini attempt. Absent = the defaults: Codex 9 min (10 for files/plan), Kiro and Grok 20 min, Gemini under 5 min per attempt. Use it when the diff is too large to review in that time, such as a whole release; 90 fits a 530 KB diff with room to spare. It also tells reviewers to read the diff to its end and to name any part they did not read, which comes back in `note` (except Codex on auto-trust commit/branch/uncommitted scopes, where native `codex review` takes no prompt; the workflow logs this). The workflow logs the budget it applied, and logs a warning and keeps the defaults if the value is invalid.
+
 - `--trust=<level>` (one of `auto`, `read-only`) pre-selects the trust level for CLI reviewers, skipping the interactive trust dialog below. Used by `committee-loop` to avoid blocking on the dialog in unattended `--dangerously-skip-permissions` sessions. Do NOT include in the `prepare.sh` invocation.
 
 <validation>
 Validate ALL user-supplied structured values BEFORE invoking `prepare.sh`:
 - SHA / commit / range components: must match `^[0-9a-fA-F]{6,40}$` exactly.
 - PR number: must match `^[0-9]+$`.
+- `--timeout-minutes`: must match `^[1-9][0-9]*$` and be from 20 to 240.
 - Branch names: validate with `git check-ref-format --allow-onelevel "$name"` (reject on non-zero exit).
 - For freeform text and file LISTS (multiple paths): write the content to a session file via the Write tool (no shell parsing), then pass the file path to `prepare.sh --*-file=<path>`. Never interpolate user-provided paths or keywords into bash command text.
 - Single path tokens (e.g. `--plan=<path>`, `--spec=<path>`) flow through `--key=value` flag parsing safely: the Bash tool passes them as argv tokens (not shell text) and `prepare.sh` consistently quotes every expansion. Write-tool indirection is only required for list/content data.
@@ -127,7 +130,7 @@ Before dispatching reviewers, tell the user the review has started and give a du
 
 > Starting committee review of <SCOPE_DESCRIPTION>. Running 5 reviewers in parallel — expect 8–10 minutes for the full report. I'll display it when complete.
 
-A single commit is ~5–8 min; a large sha_range is ~8–10 min.
+A single commit is ~5–8 min; a large sha_range is ~8–10 min. With `--timeout-minutes`, give that number as the limit per attempt instead of an estimate; Gemini may need two attempts.
 
 **Headroom routing (informational, optional).** committee can't wrap its own live session, but if you launched this session via `headroom wrap claude`, the Claude reviewer + all verifiers already route through Headroom (they inherit the session's `ANTHROPIC_BASE_URL`). Detect and report it — run this in its own Bash call. Do not append `git` commands to this conditional: Claude Code's worktree-isolation guard rejects compound commands whose git working directory it cannot verify. If checking whether the session directory is ignored, run a separate plain `git check-ignore -v -- <SESSION_DIR>/manifest.txt` from `PROJECT_ROOT`.
 
@@ -197,11 +200,11 @@ Always use prepare.sh's copy of the install-resolved script, never a like-named 
   staticPath: "<SESSION_DIR>/static.txt",
   trust, reviewerModel, noGit,
   codexModel, codexEffort, kiroModel, grokModel, grokEffort, geminiModel, verifierModel, enabledReviewers,
-  fableModel, adjudicationsPath
+  fableModel, adjudicationsPath, timeoutMinutes
 }
 ```
 
-Substitute manifest values: `scopeType`=SCOPE_TYPE, `scopeDescription`=SCOPE_DESCRIPTION, `projectRoot`=PROJECT_ROOT, `promptsDir`=$PROMPTS_DIR (the install-resolved dir — the workflow loads every reviewer/verifier template from here, never from the repo under review), `sessionDir`=$SESSION_DIR, `baseSha`=BASE_SHA, `headSha`=HEAD_SHA, `commitSha`=COMMIT_SHA, `baseBranch`=BASE_BRANCH, `headBranch`=HEAD_BRANCH, `prNumber`=PR_NUMBER, `prBaseRef`=PR_BASE_REF, `specPath`=SPEC_PATH, `trust`=the recorded trust level, `reviewerModel`=the parsed `--reviewer-model` (omit if absent), `noGit`=`true` when the manifest has `NO_GIT=1` (omit otherwise). The operator-override keys (`codexModel`/`codexEffort`/`kiroModel`/`grokModel`/`grokEffort`/`geminiModel`/`verifierModel`/`enabledReviewers`/`fableModel`/`adjudicationsPath`) come from the flags above — **omit any that weren't passed** (do NOT send empty strings; the workflow treats an omitted key as "use the default"). `enabledReviewers` is a JSON array of lowercase names. Omit fields you don't have (e.g. `prNumber`/`prBaseRef`/`baseBranch` outside their scopes). The workflow defaults absent SHAs to `none` and `commitSha` to `N/A`, sanitizes every override to `[A-Za-z0-9._-]` (dropping invalid ones), and accepts `args` whether the harness delivers it as an object or a JSON string.
+Substitute manifest values: `scopeType`=SCOPE_TYPE, `scopeDescription`=SCOPE_DESCRIPTION, `projectRoot`=PROJECT_ROOT, `promptsDir`=$PROMPTS_DIR (the install-resolved dir — the workflow loads every reviewer/verifier template from here, never from the repo under review), `sessionDir`=$SESSION_DIR, `baseSha`=BASE_SHA, `headSha`=HEAD_SHA, `commitSha`=COMMIT_SHA, `baseBranch`=BASE_BRANCH, `headBranch`=HEAD_BRANCH, `prNumber`=PR_NUMBER, `prBaseRef`=PR_BASE_REF, `specPath`=SPEC_PATH, `trust`=the recorded trust level, `reviewerModel`=the parsed `--reviewer-model` (omit if absent), `noGit`=`true` when the manifest has `NO_GIT=1` (omit otherwise). The operator-override keys (`codexModel`/`codexEffort`/`kiroModel`/`grokModel`/`grokEffort`/`geminiModel`/`verifierModel`/`enabledReviewers`/`fableModel`/`adjudicationsPath`) and `timeoutMinutes` come from the flags above — **omit any that weren't passed** (do NOT send empty strings; the workflow treats an omitted key as "use the default"). `enabledReviewers` is a JSON array of lowercase names. Omit fields you don't have (e.g. `prNumber`/`prBaseRef`/`baseBranch` outside their scopes). The workflow defaults absent SHAs to `none` and `commitSha` to `N/A`, sanitizes every override to `[A-Za-z0-9._-]` (dropping invalid ones), and accepts `args` whether the harness delivers it as an object or a JSON string.
 
 ## Failure modes
 
@@ -219,7 +222,7 @@ The workflow returns `{ quorum, degraded, perReviewer: [{reviewer, ran_ok, note?
 
 1. If `degraded` is true (`quorum < 2`), present the degraded-quorum ABORT message — "Only N of 5 reviewers completed successfully. Minimum quorum is 2." — listing which reviewers failed (each `ran_ok:false` entry's `reviewer` + `note`), then go to **Cleanup**. No synthesis.
 2. Otherwise invoke `superpowers:receiving-code-review` over the confirmed findings, then synthesize the **Critical/Important/Minor** report in the existing report format: dedup the same finding raised by multiple reviewers into one entry with multiple attributions; surface contradictions and refuted/unverifiable items; annotate any finding you judge technically unsound. **Verifier-failure fallback:** if a `perReviewer` entry has an empty `verified` array but a non-empty `findings` array plus a `note` indicating the verifier failed, surface those `findings` tagged `[Unverified]` rather than dropping them — the reviewer ran, only its verifier crashed.
-3. Present the report. Then STOP (see `<no_implementation>` at top).
+3. Present the report. If a reviewer's `note` says it left part of the diff, plan or files unread, say which reviewer and which part. If Gemini's `note` says the Helium retry produced its findings, say its review came from Helium, not Neon. Then STOP (see `<no_implementation>` at top).
 
 ## Cleanup (after presenting)
 
