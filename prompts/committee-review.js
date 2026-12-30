@@ -19,7 +19,7 @@ const a = (() => {
 // flag on the same `--plan` invocation — there is no separate 'spec' scopeType): the reviewed artifact
 // is a document of imperative steps addressed to an implementing agent. As of 2026-06-23, NEITHER trust
 // mode lets a reviewer write or run shell — agy, Kiro AND Grok run locked-down in BOTH modes (agy-review.sh's
-// per-mode deny list; Kiro always --trust-tools=fs_read; grok-review.sh), so "execute the plan" is structurally blocked
+// per-mode deny list; Kiro's --trust-tools; grok-review.sh), so "execute the plan" is structurally blocked
 // regardless of trust. Forcing read-only here ADDITIONALLY denies the network/URL exfil tools — the
 // safest posture for untrusted imperative content. (A Gemini reviewer once scaffolded and committed a
 // plan's build steps into the worktree, 2026-06-11; the auto-mode write hole that enabled it — agy's
@@ -334,14 +334,16 @@ if (adjNote && trust !== 'read-only' && ['commit', 'branch_diff', 'uncommitted']
   log('committee: --adjudications cannot reach Codex on native `codex review` scopes (commit/branch_diff/uncommitted in auto trust) — Codex reviews without the prior-adjudications context this run')
 }
 
-// Kiro runs read-only (--trust-tools=fs_read) in BOTH trust modes: a reviewer never needs to write or
-// execute, and --trust-all-tools was the Kiro analog of agy's --dangerously-skip-permissions hole — a
-// plan/prompt-injected target an auto-trust Kiro would EXECUTE rather than review. fs_read denies shell,
+// Kiro runs read-only (only fs_read, grep and glob trusted) in BOTH trust modes: a reviewer never needs to
+// write or execute, and --trust-all-tools was the Kiro analog of agy's --dangerously-skip-permissions hole — a
+// plan/prompt-injected target an auto-trust Kiro would EXECUTE rather than review. Shell is denied,
 // so Kiro reads the precomputed diff (prepare.sh writes diff.txt for EVERY scope) instead of running git;
 // it can still read other repo files for context. Auto vs read-only no longer differ for Kiro.
+// Kiro runs the MCP servers and hooks configured in its cwd, so the cwd must be empty, never the reviewed repo.
+// Only the V2 engine can search a repo outside its cwd.
 const kiroPrompt = `Run the Kiro CLI to review. Read ${a.promptsDir}/reviewers/kiro.md for the review framing (its {PLACEHOLDER} tokens are NOT pre-filled — interpret them from the scope and paths given in this prompt).
 ${backgroundRun(cliSecs(1200))}:
-  cd ${shq(projectRoot)} && ${cliTimeout(1200)} kiro-cli chat --model ${kiroModel} --no-interactive --trust-tools=fs_read "Read '${dq(a.diffPath)}' (the diff; see '${dq(a.diffStatPath)}' for a file-level summary) and review it. ${dq(cliFraming)}" > ${shq(a.sessionDir)}/kiro.md 2> ${shq(a.sessionDir)}/kiro.err
+  ( kirodir=$(mktemp -d) && trap 'rm -rf "$kirodir"' EXIT && cd "$kirodir" && ${cliTimeout(1200)} kiro-cli chat --v2 --model ${kiroModel} --no-interactive --trust-tools=fs_read,grep,glob "Read '${dq(a.diffPath)}' (the diff; see '${dq(a.diffStatPath)}' for a file-level summary) and review it. The reviewed repository is at '${dq(projectRoot)}'; read and search its files by absolute path. ${dq(cliFraming)}" ) > ${shq(a.sessionDir)}/kiro.md 2> ${shq(a.sessionDir)}/kiro.err
 ${specNote}
 ${staticNote}
 Parse the output into findings. If it errors or returns nothing, set ran_ok=false with the reason (a \`timeout\` kill — exit 124${budgetMin ? ' or 137' : ''} — is an error: do NOT parse a partial kiro.md).${coverageParse}`
