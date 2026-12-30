@@ -1,4 +1,4 @@
-// Hermetic checks of workflow dispatch, its emitted Gemini retry and Grok commands, lens assignment, and the time budget.
+// Hermetic checks of workflow dispatch, its emitted Gemini retry, Kiro and Grok commands, lens assignment, and the time budget.
 // Run with: node scripts/reviewer-model-smoke.cjs (no provider calls).
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -195,6 +195,28 @@ echo partial; exec sleep "$AGY_SLEEP"
   lensCalls = await dispatch({ projectRoot: lensRoot, adjudicationsPath, enabledReviewers: ['claude', 'codex'] });
   assert.match(lensCalls['review:Claude'].prompt, LENS);
 
+  const kiroBin = path.join(scratch, 'kiro-bin'), kiroLog = path.join(scratch, 'kiro-log');
+  fs.mkdirSync(kiroBin);
+  fs.writeFileSync(path.join(kiroBin, 'kiro-cli'), `#!/usr/bin/env bash
+{ pwd -P; ls -A | wc -l; printf '%s\\n' "$@"; } > "$KIRO_LOG"
+printf 'kiro review\\n'
+exit "$KIRO_EXIT"
+`, { mode: 0o755 });
+  for (const [scopeType, trust, exit] of [['files', 'read-only', 0], ['commit', 'auto', 0], ['pr', 'auto', 7]]) {
+    const calls = await dispatch({ scopeType, trust });
+    const cmd = calls['review:Kiro'].prompt.split('\n').map(line => line.trim()).find(line => /timeout \d+ kiro-cli /.test(line));
+    const run = spawnSync('bash', ['-c', cmd], { encoding: 'utf8', cwd: projectRoot,
+      env: { ...process.env, PATH: `${kiroBin}:${process.env.PATH}`, TMPDIR: grokTmp, KIRO_LOG: kiroLog, KIRO_EXIT: String(exit) } });
+    assert.equal(run.status, exit, run.stderr);
+    const [cwd, entries, ...argv] = fs.readFileSync(kiroLog, 'utf8').trimEnd().split('\n');
+    assert(cwd.startsWith(grokTmp + path.sep), `kiro must run outside the reviewed repo: ${cwd}`);
+    assert.equal(entries.trim(), '0', 'kiro must start in an empty directory');
+    assert.deepEqual(argv.slice(0, -1), ['chat', '--v2', '--model', 'claude-opus-5.5', '--no-interactive', '--trust-tools=fs_read,grep,glob']);
+    assert(argv.at(-1).includes(`The reviewed repository is at '${projectRoot}'`), 'kiro must be told where the repo is');
+    assert.equal(fs.readFileSync(path.join(sessionDir, 'kiro.md'), 'utf8'), 'kiro review\n');
+    assert.deepEqual(fs.readdirSync(grokTmp), [], 'kiro work dir must be cleaned');
+  }
+
   fs.copyFileSync(path.join(root, 'prompts/grok-review.sh'), path.join(promptsDir, 'grok-review.sh'));
   const grokBin = path.join(scratch, 'bin'), grokArgvFile = path.join(scratch, 'grok-argv');
   const grokCwdFile = path.join(scratch, 'grok-cwd'), grokEnvFile = path.join(scratch, 'grok-env');
@@ -302,6 +324,6 @@ printf 'grok review\\n'
     assert.equal(flag(argv, '-m'), 'grok-4.7');
     assert.equal(flag(argv, '--reasoning-effort'), 'high');
   }
-  console.log('PASS: model pins, defaults, scope/trust dispatch, executable Gemini retry routing, lens carrier, time budget, and Grok lockdown argv');
+  console.log('PASS: model pins, defaults, scope/trust dispatch, executable Gemini retry routing, lens carrier, time budget, and Kiro and Grok lockdown argv');
 })().catch(error => { console.error(error); process.exitCode = 1; })
   .finally(() => { for (const dir of [scratch, grokTmp]) fs.rmSync(dir, { recursive: true, force: true }); });
