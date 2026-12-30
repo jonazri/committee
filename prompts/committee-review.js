@@ -161,8 +161,8 @@ const cliSecs = (dflt) => (budgetMin ? budgetMin * 60 : dflt)
 // Background runs have no Bash-tool limit behind them, so a CLI that ignores SIGTERM needs the hard kill.
 const cliTimeout = (dflt) => (budgetMin ? `timeout -k 30 ${cliSecs(dflt)}` : `timeout ${dflt}`)
 // The foreground Bash tool caps at 600000 ms, so any longer limit must run in the background.
-const backgroundRun = (secs) => `Run as ONE Bash invocation with run_in_background: true and wait for its task-completion notification — the foreground Bash budget caps at 600000 ms, below this reviewer's ${secs} s bound, so the shell's own \`timeout ${secs}\` must be the operative cap`
-const coverageNote = budgetMin ? `LARGE DIFF: you have up to ${budgetMin} minutes. Read the diff in consecutive parts through to its last line; one read may return only the beginning. Open the current files for context and look for faults where separate changes meet. End by naming any part of the diff you did not read.` : ''
+const backgroundRun = (secs) => `Run as ONE Bash invocation with run_in_background: true and wait for its task-completion notification — the foreground Bash budget caps at 600000 ms, below this reviewer's ${secs} s bound, so the shell's own \`${cliTimeout(secs)}\` must be the operative cap`
+const coverageNote = budgetMin ? `LARGE DIFF: you have up to ${budgetMin} minutes. Read the diff in consecutive parts through to its last line; one read may return only the beginning. Open the repository's files for context and look for faults where separate changes meet; the checkout may be at another commit, so where a file and the diff disagree, trust the diff. End by naming any part of the diff you did not read.` : ''
 const coverageParse = budgetMin ? ' Put any part of the diff the reviewer says it did not read in `note`.' : ''
 
 // Cap every reviewer/verifier agent() at 2h. A model brownout that leaves an agent neither
@@ -308,7 +308,7 @@ const codexSecs = cliSecs((a.scopeType === 'files' || a.scopeType === 'plan') ? 
 const codexTimeout = cliTimeout(codexSecs)
 // Native `codex review` (auto trust, these scopes) takes no prompt.
 const codexTakesPrompt = trust === 'read-only' || !['commit', 'branch_diff', 'uncommitted'].includes(a.scopeType)
-if (budgetMin && !codexTakesPrompt) log('committee: the read-to-the-end instruction cannot reach Codex on native `codex review` scopes (commit/branch_diff/uncommitted in auto trust); Codex gets the longer limit only')
+if (budgetMin && !codexTakesPrompt && enabledFor('codex')) log('committee: the read-to-the-end instruction cannot reach Codex on native `codex review` scopes (commit/branch_diff/uncommitted in auto trust); Codex gets the longer limit only')
 const codexNotes = `${adjNote ? adjNote + '\n' : ''}${coverageNote ? coverageNote + '\n' : ''}${styleNote}`
 const codexPrompt = `Run the Codex CLI to review, then return its findings.
 ${staticNote}
@@ -342,7 +342,7 @@ ${backgroundRun(cliSecs(1200))}:
   cd ${shq(projectRoot)} && ${cliTimeout(1200)} kiro-cli chat --model ${kiroModel} --no-interactive --trust-tools=fs_read "Read '${dq(a.diffPath)}' (the diff; see '${dq(a.diffStatPath)}' for a file-level summary) and review it. ${dq(cliFraming)}" > ${shq(a.sessionDir)}/kiro.md 2> ${shq(a.sessionDir)}/kiro.err
 ${specNote}
 ${staticNote}
-Parse the output into findings. If it errors or returns nothing, set ran_ok=false with the reason (a \`timeout\` kill — exit 124 — is an error: do NOT parse a partial kiro.md).${coverageParse}`
+Parse the output into findings. If it errors or returns nothing, set ran_ok=false with the reason (a \`timeout\` kill — exit 124${budgetMin ? ' or 137' : ''} — is an error: do NOT parse a partial kiro.md).${coverageParse}`
 
 // Grok runs read-only in BOTH trust modes; prompts/grok-review.sh holds the lockdown.
 const grokPrompt = `Run the Grok CLI to review.
@@ -350,7 +350,7 @@ ${backgroundRun(cliSecs(1200))}:
   timeout -k 30 ${cliSecs(1200)} bash ${shq(a.promptsDir)}/grok-review.sh ${shq(grokModel)} ${shq(grokEffort)} ${shq(`Read '${a.diffPath}' (the diff; see '${a.diffStatPath}' for a file-level summary) and review it. The reviewed repository is at '${projectRoot}'; read its files by absolute path. If you cannot read the diff file, say so and do not pretend to have reviewed it. ${cliFraming}`)} ${shq(`${a.sessionDir}/grok.md`)} ${shq(`${a.sessionDir}/grok.err`)}
 ${specNote}
 ${staticNote}
-Parse the output into findings. If it errors or returns nothing, set ran_ok=false with the reason from ${a.sessionDir}/grok.err (a \`timeout\` kill — exit 124 — is an error: do NOT parse a partial grok.md). If grok.md is non-empty but clearly NOT a review (e.g. it says the diff could not be read), set ran_ok=false and quote what it says as the reason.${coverageParse}`
+Parse the output into findings. If it errors or returns nothing, set ran_ok=false with the reason from ${a.sessionDir}/grok.err (a \`timeout\` kill — exit 124${budgetMin ? ' or 137' : ''} — is an error: do NOT parse a partial grok.md). If grok.md is non-empty but clearly NOT a review (e.g. it says the diff could not be read), set ran_ok=false and quote what it says as the reason.${coverageParse}`
 
 // ── Gemini reviewer via the Antigravity CLI (agy) ──────────────────────────
 // gemini-cli is deprecated for Code Assist individuals (IneligibleTierError → migrate to

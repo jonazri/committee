@@ -118,6 +118,8 @@ fi
         const prompt = calls[`review:${name}`].prompt.replaceAll(root, '');
         assert(prompt.includes(LIMIT[name]), `${name} ${scopeType} ${trust}: 90 min limit`);
         assert.match(prompt, /run_in_background: true/, `${name}: a limit over 10 min must run in the background`);
+        if (name === 'Gemini') assert.match(prompt, /run the retry below, if it is needed, in the background too/);
+        if (name === 'Codex' && trust === 'read-only') assert.match(prompt, /do NOT execute the repo's scripts/);
         assert.doesNotMatch(prompt, /\b(280|540|600|1200|360000|660000)\b/, `${name}: no default limit may remain`);
         const nativeCodex = name === 'Codex' && trust === 'auto' && ['commit', 'branch_diff', 'uncommitted'].includes(scopeType);
         assert.equal(prompt.includes('LARGE DIFF: you have up to 90 minutes'), !nativeCodex, `${name} ${scopeType} ${trust}: coverage note`);

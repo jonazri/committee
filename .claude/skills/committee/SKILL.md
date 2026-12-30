@@ -61,7 +61,7 @@ Parse the user's argument (if any) into one of these scopes:
 Validate ALL user-supplied structured values BEFORE invoking `prepare.sh`:
 - SHA / commit / range components: must match `^[0-9a-fA-F]{6,40}$` exactly.
 - PR number: must match `^[0-9]+$`.
-- `--timeout-minutes`: must match `^[0-9]+$` and be from 20 to 240.
+- `--timeout-minutes`: must match `^[1-9][0-9]*$` and be from 20 to 240.
 - Branch names: validate with `git check-ref-format --allow-onelevel "$name"` (reject on non-zero exit).
 - For freeform text and file LISTS (multiple paths): write the content to a session file via the Write tool (no shell parsing), then pass the file path to `prepare.sh --*-file=<path>`. Never interpolate user-provided paths or keywords into bash command text.
 - Single path tokens (e.g. `--plan=<path>`, `--spec=<path>`) flow through `--key=value` flag parsing safely: the Bash tool passes them as argv tokens (not shell text) and `prepare.sh` consistently quotes every expansion. Write-tool indirection is only required for list/content data.
@@ -130,7 +130,7 @@ Before dispatching reviewers, tell the user the review has started and give a du
 
 > Starting committee review of <SCOPE_DESCRIPTION>. Running 5 reviewers in parallel — expect 8–10 minutes for the full report. I'll display it when complete.
 
-A single commit is ~5–8 min; a large sha_range is ~8–10 min. With `--timeout-minutes`, give that number as each reviewer's limit instead of an estimate.
+A single commit is ~5–8 min; a large sha_range is ~8–10 min. With `--timeout-minutes`, give that number as the limit per attempt instead of an estimate; Gemini may need two attempts.
 
 **Headroom routing (informational, optional).** committee can't wrap its own live session, but if you launched this session via `headroom wrap claude`, the Claude reviewer + all verifiers already route through Headroom (they inherit the session's `ANTHROPIC_BASE_URL`). Detect and report it — run this in its own Bash call. Do not append `git` commands to this conditional: Claude Code's worktree-isolation guard rejects compound commands whose git working directory it cannot verify. If checking whether the session directory is ignored, run a separate plain `git check-ignore -v -- <SESSION_DIR>/manifest.txt` from `PROJECT_ROOT`.
 
