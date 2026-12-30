@@ -93,6 +93,7 @@ Optional cross-scope flags (combine with any scope above):
 | `--kiro-model=<id>` | Overrides `claude-opus-5.5`. |
 | `--grok-model=<id>` / `--grok-effort=<level>` | Overrides `grok-4.7` / `high`. |
 | `--gemini-model=<id>` | Overrides the Neon reviewer; an override disables its Hydrogen retry. |
+| `--timeout-minutes=<n>` | Gives every CLI reviewer `n` minutes (20–240) per attempt, for a diff too large for the default limits, such as a whole release. |
 
 ### File Review (`--files`)
 
@@ -239,7 +240,7 @@ Key design decisions:
 | SHA range | ~8–10 min |
 | PR | ~8–10 min |
 
-Codex is the bottleneck. The workflow's Codex reviewer overrides to `model_reasoning_effort=high` (from any higher global default), typically completing in ~3–5 min, wrapped in a 540s `timeout` (600s for `--files`/`--plan` scope). The other reviewers typically finish in 1–3 min. The minimum quorum is 2 of 5 reviewers — if Codex times out, the review proceeds with the others.
+Codex is the bottleneck. The workflow's Codex reviewer overrides to `model_reasoning_effort=high` (from any higher global default), typically completing in ~3–5 min, wrapped in a 540s `timeout` (600s for `--files`/`--plan` scope). The other reviewers typically finish in 1–3 min. The minimum quorum is 2 of 5 reviewers — if Codex times out, the review proceeds with the others. For a diff too large for these limits, pass `--timeout-minutes=<n>`.
 
 ## Security Considerations
 

@@ -1,4 +1,4 @@
-// Hermetic checks of workflow dispatch, its emitted Gemini retry and Grok commands, and lens assignment.
+// Hermetic checks of workflow dispatch, its emitted Gemini retry and Grok commands, lens assignment, and the time budget.
 // Run with: node scripts/reviewer-model-smoke.cjs (no provider calls).
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -8,7 +8,7 @@ const { spawnSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const source = fs.readFileSync(path.join(root, 'prompts/committee-review.js'), 'utf8');
-const workflow = new AsyncFunction('args', 'phase', 'log', 'agent', 'pipeline',
+const workflow = new AsyncFunction('args', 'phase', 'log', 'agent', 'pipeline', 'setTimeout',
   source.replace(/^export const /m, 'const '));
 const scratch = fs.mkdtempSync(path.join(root, '.tmp.models-'));
 const projectRoot = path.join(scratch, 'reviewed repo');
@@ -18,18 +18,26 @@ const tempDir = path.join(scratch, 'tmp');
 const grokTmp = fs.mkdtempSync(path.join(fs.realpathSync(require('node:os').tmpdir()), 'committee-grok-'));
 const callLog = path.join(scratch, 'model-calls');
 
-async function dispatch(overrides = {}) {
+const SCOPES = ['files', 'plan', 'commit', 'branch_diff', 'uncommitted', 'sha_range', 'pr'];
+
+async function dispatch(overrides = {}, seen = {}) {
   const calls = {};
+  Object.assign(seen, { logs: [], caps: [] });
   const result = await workflow({
     projectRoot, sessionDir, promptsDir, scopeType: 'files',
     diffPath: path.join(sessionDir, 'diff.txt'), diffStatPath: 'stat.txt', ...overrides,
-  }, () => {}, () => {}, async (prompt, options) => {
+  }, () => {}, message => seen.logs.push(message), async (prompt, options) => {
     calls[options.label] = { prompt, ...options };
-    return { ran_ok: true, findings: [] };
+    if (options.label.startsWith('verify:')) {
+      if (seen.verifierFails) throw new Error('verifier down');
+      return { verified: [] };
+    }
+    return { ran_ok: true, findings: seen.findings || [], note: seen.note };
   }, async (items, ...stages) => Promise.all(items.map(async item => {
     for (const stage of stages) item = await stage(item);
     return item;
-  })));
+  })), (fn, ms) => { seen.caps.push(ms); return setTimeout(fn, ms); });
+  seen.result = result;
   assert(result.quorum >= 2);
   return calls;
 }
@@ -84,7 +92,7 @@ fi
     const calls = await dispatch({ reviewerModel: model });
     assert.equal(calls['review:Claude'].model, 'opus');
   }
-  for (const scopeType of ['files', 'plan', 'commit', 'branch_diff', 'uncommitted', 'sha_range', 'pr']) {
+  for (const scopeType of SCOPES) {
     for (const trust of ['auto', 'read-only']) {
       const calls = await dispatch({ scopeType, trust });
       assert.match(calls['review:Codex'].prompt, /-c model=gpt-6\.3-astra/);
@@ -100,6 +108,78 @@ fi
   await retryCase('review', null, [neon]);
   await retryCase('non-review', null, [neon, hydrogen]);
   await retryCase('empty', 'gemini-4-carbon-high', ['gemini-4-carbon-high']);
+
+  const CLIS = ['Codex', 'Kiro', 'Gemini', 'Grok'];
+  const LIMIT = { Codex: 'timeout -k 30 5400 codex ', Kiro: 'timeout -k 30 5400 kiro-cli ', Gemini: '"$agyhome" 5400 ||', Grok: 'timeout -k 30 5400 bash ' };
+  for (const scopeType of SCOPES) {
+    for (const trust of ['auto', 'read-only']) {
+      const seen = {}, calls = await dispatch({ scopeType, trust, timeoutMinutes: 90 }, seen);
+      for (const name of CLIS) {
+        const prompt = calls[`review:${name}`].prompt.replaceAll(root, '');
+        assert(prompt.includes(LIMIT[name]), `${name} ${scopeType} ${trust}: 90 min limit`);
+        assert.match(prompt, /run_in_background: true/, `${name}: a limit over 10 min must run in the background`);
+        assert.doesNotMatch(prompt, /\b(280|540|600|1200|360000|660000)\b/, `${name}: no default limit may remain`);
+        const nativeCodex = name === 'Codex' && trust === 'auto' && ['commit', 'branch_diff', 'uncommitted'].includes(scopeType);
+        assert.equal(prompt.includes('LARGE DIFF: you have up to 90 minutes'), !nativeCodex, `${name} ${scopeType} ${trust}: coverage note`);
+        if (nativeCodex) assert(seen.logs.some(line => /cannot reach Codex/.test(line)), 'the missing coverage note must be logged');
+        if (name === 'Gemini') assert.equal(prompt.split(LIMIT.Gemini).length - 1, 2, 'the Hydrogen retry gets the same limit');
+      }
+      assert.match(calls['review:Claude'].prompt, /LARGE DIFF/);
+      assert.deepEqual([...new Set(seen.caps)], [210 * 60000], 'the agent cap must outlast two Gemini attempts');
+      assert(seen.logs.includes('committee: reviewer time budget 90 min per CLI attempt'));
+    }
+  }
+  for (const [timeoutMinutes, secs, capMin] of [[20, 1200, 120], [240, 14400, 510]]) {
+    const seen = {}, calls = await dispatch({ timeoutMinutes, geminiModel: 'gemini-4-carbon-high' }, seen);
+    assert(calls['review:Codex'].prompt.includes(`timeout -k 30 ${secs} codex `));
+    assert(calls['review:Gemini'].prompt.includes(`"$agyhome" ${secs} ||`));
+    assert.deepEqual([...new Set(seen.caps)], [capMin * 60000]);
+  }
+  const defaults = await dispatch();
+  assert(defaults['review:Codex'].prompt.includes('timeout 600 codex ') && defaults['review:Kiro'].prompt.includes('timeout 1200 kiro-cli '));
+  assert.deepEqual(await dispatch({ timeoutMinutes: '90' }), await dispatch({ timeoutMinutes: 90 }));
+  for (const timeoutMinutes of [0, 19, 241, 90.5, -90, '', '90m', '$(touch PWN)', true, '090', [90], [90, 1], {}]) {
+    const seen = {};
+    assert.deepEqual(await dispatch({ timeoutMinutes }, seen), defaults, `ignore ${timeoutMinutes}`);
+    assert(seen.logs.some(line => /timeoutMinutes .* ignored/.test(line)), `warn about ${timeoutMinutes}`);
+    assert.deepEqual([...new Set(seen.caps)], [120 * 60000]);
+  }
+  const both = { findings: [{ severity: 'minor', file: 'a:1', title: 't', detail: 'd' }] };
+  await dispatch({ timeoutMinutes: 90 }, both);
+  assert.deepEqual([...new Set(both.caps)], [210 * 60000, 120 * 60000], 'verifiers keep the 2 h cap');
+  const noted = { note: 'did not read c.txt', findings: [{ severity: 'minor', file: 'a:1', title: 't', detail: 'd' }] };
+  await dispatch({}, noted);
+  assert(noted.result.perReviewer.every(r => r.note === 'did not read c.txt'), 'a reviewer note must survive verification');
+  await dispatch({}, Object.assign(noted, { verifierFails: true }));
+  assert(noted.result.perReviewer.every(r => /did not read c\.txt; verifier agent failed \(verifier down\)/.test(r.note) && r.findings.length === 1), 'a reviewer note must survive a failed verifier');
+
+  const agyBin = path.join(scratch, 'agy-bin'), agyOut = path.join(scratch, 'agy.md'), agyErr = path.join(scratch, 'agy.err');
+  fs.mkdirSync(agyBin);
+  fs.writeFileSync(path.join(agyBin, 'agy'), `#!/usr/bin/env bash
+[ "$1" = --version ] && { echo stub; exit 0; }
+echo partial; exec sleep "$AGY_SLEEP"
+`, { mode: 0o755 });
+  const agyRun = (limit, sleep) => {
+    const home = fs.mkdtempSync(path.join(grokTmp, 'agy-'));
+    const run = spawnSync('bash', [path.join(root, 'prompts/agy-review.sh'), 'read-only', neon, '', 'review', agyOut, agyErr, home, ...limit], {
+      encoding: 'utf8', cwd: projectRoot, input: '+reviewed data\n',
+      env: { ...process.env, HOME: home, PATH: `${agyBin}:${process.env.PATH}`, AGY_SLEEP: sleep },
+    });
+    fs.rmSync(home, { recursive: true, force: true });
+    assert.equal(run.status, 0, run.stderr);
+    return [fs.readFileSync(agyOut, 'utf8'), fs.readFileSync(agyErr, 'utf8')];
+  };
+  assert.equal(agyRun([], '0')[0], 'partial\n');
+  assert.equal(agyRun(['30'], '0')[0], 'partial\n');
+  let [agyMd, agyReason] = agyRun(['1'], '20');
+  assert.equal(agyMd, '', 'a timed-out agy call must leave no partial review');
+  assert.match(agyReason, /exited non-zero \(124\)/);
+  for (const bad of ['0', '5m', '-1']) {
+    [agyMd, agyReason] = agyRun([bad], '0');
+    assert.equal(agyMd, '');
+    assert.match(agyReason, /invalid timeout_secs/);
+  }
+
   const lensRoot = path.join(scratch, 'lens-repo'), adjudicationsPath = path.join(lensRoot, 'adj.md');
   const LENS = /COVERAGE LENS \(yours alone\)/;
   let lensCalls = await dispatch({ projectRoot: lensRoot, adjudicationsPath });
@@ -216,6 +296,6 @@ printf 'grok review\\n'
     assert.equal(flag(argv, '-m'), 'grok-4.7');
     assert.equal(flag(argv, '--reasoning-effort'), 'high');
   }
-  console.log('PASS: model pins, defaults, scope/trust dispatch, executable Gemini retry routing, lens carrier, and Grok lockdown argv');
+  console.log('PASS: model pins, defaults, scope/trust dispatch, executable Gemini retry routing, lens carrier, time budget, and Grok lockdown argv');
 })().catch(error => { console.error(error); process.exitCode = 1; })
   .finally(() => { for (const dir of [scratch, grokTmp]) fs.rmSync(dir, { recursive: true, force: true }); });
