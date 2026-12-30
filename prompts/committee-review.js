@@ -162,8 +162,10 @@ const cliSecs = (dflt) => (budgetMin ? budgetMin * 60 : dflt)
 const cliTimeout = (dflt) => (budgetMin ? `timeout -k 30 ${cliSecs(dflt)}` : `timeout ${dflt}`)
 // The foreground Bash tool caps at 600000 ms, so any longer limit must run in the background.
 const backgroundRun = (secs) => `Run as ONE Bash invocation with run_in_background: true and wait for its task-completion notification — the foreground Bash budget caps at 600000 ms, below this reviewer's ${secs} s bound, so the shell's own \`${cliTimeout(secs)}\` must be the operative cap`
-const coverageNote = budgetMin ? `LARGE DIFF: you have up to ${budgetMin} minutes. Read the diff in consecutive parts through to its last line; one read may return only the beginning. Open the repository's files for context and look for faults where separate changes meet; the checkout may be at another commit, so where a file and the diff disagree, trust the diff. End by naming any part of the diff you did not read.` : ''
-const coverageParse = budgetMin ? ' Put any part of the diff the reviewer says it did not read in `note`.' : ''
+const material = a.scopeType === 'plan' ? 'plan' : a.scopeType === 'files' ? 'file set' : 'diff'
+const diffContext = material === 'diff' ? ' and look for faults where separate changes meet; the checkout may be at another commit, so where a file and the diff disagree, trust the diff' : ''
+const coverageNote = budgetMin ? `LARGE ${material.toUpperCase()}: you have up to ${budgetMin} minutes. Read the ${material} in consecutive parts through to its last line; one read may return only the beginning. Open the repository's files for context${diffContext}. End by naming any part of the ${material} you did not read.` : ''
+const coverageParse = budgetMin ? ` Put any part of the ${material} the reviewer says it did not read in \`note\`.` : ''
 
 // Cap every reviewer/verifier agent() at 2h. A model brownout that leaves an agent neither
 // resolving nor rejecting would otherwise wedge `await pipeline()` forever; this makes it

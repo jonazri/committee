@@ -222,7 +222,7 @@ The workflow returns `{ quorum, degraded, perReviewer: [{reviewer, ran_ok, note?
 
 1. If `degraded` is true (`quorum < 2`), present the degraded-quorum ABORT message — "Only N of 5 reviewers completed successfully. Minimum quorum is 2." — listing which reviewers failed (each `ran_ok:false` entry's `reviewer` + `note`), then go to **Cleanup**. No synthesis.
 2. Otherwise invoke `superpowers:receiving-code-review` over the confirmed findings, then synthesize the **Critical/Important/Minor** report in the existing report format: dedup the same finding raised by multiple reviewers into one entry with multiple attributions; surface contradictions and refuted/unverifiable items; annotate any finding you judge technically unsound. **Verifier-failure fallback:** if a `perReviewer` entry has an empty `verified` array but a non-empty `findings` array plus a `note` indicating the verifier failed, surface those `findings` tagged `[Unverified]` rather than dropping them — the reviewer ran, only its verifier crashed.
-3. Present the report. If a reviewer's `note` says it left part of the diff unread, say which reviewer and which part. Then STOP (see `<no_implementation>` at top).
+3. Present the report. If a reviewer's `note` says it left part of the diff, plan or files unread, say which reviewer and which part. If Gemini's `note` says the Helium retry produced its findings, say its review came from Helium, not Neon. Then STOP (see `<no_implementation>` at top).
 
 ## Cleanup (after presenting)
 

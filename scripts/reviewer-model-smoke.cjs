@@ -112,6 +112,8 @@ fi
   const CLIS = ['Codex', 'Kiro', 'Gemini', 'Grok'];
   const LIMIT = { Codex: 'timeout -k 30 5400 codex ', Kiro: 'timeout -k 30 5400 kiro-cli ', Gemini: '"$agyhome" 5400 ||', Grok: 'timeout -k 30 5400 bash ' };
   for (const scopeType of SCOPES) {
+    const material = { files: 'file set', plan: 'plan' }[scopeType] || 'diff';
+    const coverage = `LARGE ${material.toUpperCase()}: you have up to 90 minutes. Read the ${material} in consecutive parts`;
     for (const trust of ['auto', 'read-only']) {
       const seen = {}, calls = await dispatch({ scopeType, trust, timeoutMinutes: 90 }, seen);
       for (const name of CLIS) {
@@ -122,11 +124,13 @@ fi
         if (name === 'Codex' && trust === 'read-only') assert.match(prompt, /do NOT execute the repo's scripts/);
         assert.doesNotMatch(prompt, /\b(280|540|600|1200|360000|660000)\b/, `${name}: no default limit may remain`);
         const nativeCodex = name === 'Codex' && trust === 'auto' && ['commit', 'branch_diff', 'uncommitted'].includes(scopeType);
-        assert.equal(prompt.includes('LARGE DIFF: you have up to 90 minutes'), !nativeCodex, `${name} ${scopeType} ${trust}: coverage note`);
+        assert.equal(prompt.includes(coverage), !nativeCodex, `${name} ${scopeType} ${trust}: coverage note`);
+        assert.equal(prompt.includes('trust the diff'), !nativeCodex && material === 'diff', `${name} ${scopeType} ${trust}: only a diff outranks the checkout`);
         if (nativeCodex) assert(seen.logs.some(line => /cannot reach Codex/.test(line)), 'the missing coverage note must be logged');
         if (name === 'Gemini') assert.equal(prompt.split(LIMIT.Gemini).length - 1, 2, 'the Helium retry gets the same limit');
       }
-      assert.match(calls['review:Claude'].prompt, /LARGE DIFF/);
+      assert(calls['review:Claude'].prompt.includes(coverage));
+      assert.equal(calls['review:Claude'].prompt.includes('trust the diff'), material === 'diff');
       assert.deepEqual([...new Set(seen.caps)], [210 * 60000], 'the agent cap must outlast two Gemini attempts');
       assert(seen.logs.includes('committee: reviewer time budget 90 min per CLI attempt'));
     }
