@@ -68,7 +68,7 @@ set -eu
 cat >/dev/null
 printf '%s\\n' "$2" >> "$MODEL_CALL_LOG"
 : > "$5"; : > "$6"
-if [ "$2" = gemini-4-hydrogen-high ] || [ "$NEON_RESULT" = review ]; then
+if [ "$2" = gemini-helium-high ] || [ "$NEON_RESULT" = review ]; then
   printf 'review findings\\n' > "$5"
 elif [ "$NEON_RESULT" = non-review ]; then
   printf 'No artifact received\\n' > "$5"
@@ -95,10 +95,10 @@ fi
       assert.match(calls['review:Grok'].prompt, /clearly NOT a review .* set ran_ok=false/);
     }
   }
-  const neon = 'gemini-4-neon-high', hydrogen = 'gemini-4-hydrogen-high';
-  await retryCase('empty', null, [neon, hydrogen]);
+  const neon = 'gemini-4-neon-high', helium = 'gemini-helium-high';
+  await retryCase('empty', null, [neon, helium]);
   await retryCase('review', null, [neon]);
-  await retryCase('non-review', null, [neon, hydrogen]);
+  await retryCase('non-review', null, [neon, helium]);
   await retryCase('empty', 'gemini-4-carbon-high', ['gemini-4-carbon-high']);
   const lensRoot = path.join(scratch, 'lens-repo'), adjudicationsPath = path.join(lensRoot, 'adj.md');
   const LENS = /COVERAGE LENS \(yours alone\)/;

@@ -82,9 +82,9 @@ const grokModel = safeTok(a.grokModel, MODEL_RE) || 'grok-4.7'
 const grokEffort = safeTok(a.grokEffort, /^(low|medium|high|xhigh)$/) || 'high'
 const codexCfg = `-c model_reasoning_effort=${codexEffort} -c model=${codexModel}`
 const geminiModel = safeTok(a.geminiModel, MODEL_RE)             // --gemini-model override
-const geminiOverridden = !!geminiModel                            // explicit pin suppresses the Neon→Hydrogen retry
+const geminiOverridden = !!geminiModel                            // explicit pin suppresses the Neon→Helium retry
 const geminiPrimaryModel = geminiModel || 'gemini-4-neon-high'    // Catalog checked on agy 1.6.0 (2026-12-17); run the active-model canary after upgrades (§7 #7).
-const geminiFallbackModel = 'gemini-4-hydrogen-high'
+const geminiFallbackModel = 'gemini-helium-high'      // also covers accounts whose agy catalog has no Neon (e.g. free tier); checked on agy 1.6.5 (2026-12-29)
 // The verifier is always dispatched as a Claude agent, so only Claude tier aliases are valid —
 // a charset-valid non-Claude id (e.g. gpt-6.1-sol) would pass MODEL_RE and then fail at agent()
 // dispatch time; constraining here degrades it to the default instead.
@@ -345,7 +345,7 @@ const agyScript = `${shq(a.promptsDir)}/agy-review.sh`
 const agyMode = trust === 'read-only' ? 'read-only' : 'auto'
 const agyFraming = `${geminiText} ${cliFraming}`
 // Gemini's framing carries the anti-recency lens when it is the lens carrier (see
-// geminiGetsLens above); passed per-call so the Neon→Hydrogen retry keeps the lens.
+// geminiGetsLens above); passed per-call so the Neon→Helium retry keeps the lens.
 const agyFramingGemini = geminiGetsLens ? `${agyFraming} ${antiRecencyLens}` : agyFraming
 // Build one "fence | agy-review.sh" pipeline for a (model, outBase). The framing is a single
 // shq-quoted argv token to agy-review.sh, so it never sits inside another double-quoted string
@@ -361,7 +361,7 @@ const agyFramingGemini = geminiGetsLens ? `${agyFraming} ${antiRecencyLens}` : a
 // Cleanup is SELF-CONTAINED per agyPipe call (NOT dependent on same-shell execution): each call has
 // its own `mktemp` + per-call QUOTED EXIT/INT/TERM trap (`trap 'rm -rf "$agyhome"' ...`) + trailing
 // `; rm -rf "$agyhome"`, so the trap removes the in-flight home on a cancel/tool-timeout (SIGTERM) and
-// the trailing rm removes it on the normal path — correct whether or not the Neon call and Neon→Hydrogen
+// the trailing rm removes it on the normal path — correct whether or not the Neon call and Neon→Helium
 // retry share one shell. (When they DO share one shell — the prompt's "ONE Bash invocation" — the
 // first call's trailing rm runs before the retry reassigns $agyhome, so re-arming the EXIT trap is
 // harmless; when split, each shell self-cleans.) NO accumulator (no space-delimited word-split), NO
@@ -379,13 +379,13 @@ const agyPipe = (model, outBase, framing = agyFraming) =>
   `bash ${agyScript} ${agyMode} ${shq(model)} '' ${shq(framing)} ${shq(`${a.sessionDir}/${outBase}.md`)} ${shq(`${a.sessionDir}/${outBase}.err`)} "\$agyhome" || { : > ${shq(`${a.sessionDir}/${outBase}.md`)}; echo 'agy-review: agyPipe setup failed (cd projectRoot / mktemp -d) — reviewer dropped' > ${shq(`${a.sessionDir}/${outBase}.err`)}; }; rm -rf "\$agyhome"`
 
 const geminiPrompt = `Run the Gemini reviewer via the Antigravity CLI (agy). Read ${a.promptsDir}/reviewers/gemini.md for the review framing (its {PLACEHOLDER} tokens are NOT pre-filled — interpret them from the scope and paths given in this prompt).
-Pinned to ${geminiPrimaryModel}${geminiOverridden ? ' (operator override — no Hydrogen retry)' : ' (default Neon High)'}. Run this EXACT command as ONE Bash invocation with a ${geminiOverridden ? '360000' : '660000'} ms timeout — it pipes the fenced diff into agy-review.sh, which stages the artifact in the per-run HOME (agy 1.1.1+ ignores stdin when \`-p\` also has a prompt), then tells \`agy\` to read that file before reviewing${trust === 'read-only' ? ' under a read-only permissions.allow/deny lockdown (reads explicitly allowed, writes/shell/network denied; auth is copied so the real ~/.gemini is untouched)' : ' under an auto permissions.allow/deny lockdown (reads explicitly allowed, writes/shell denied, network reads allowed; NO --dangerously-skip-permissions; auth is copied so the real ~/.gemini is untouched)'}. The timeout is the AGENT's Bash-tool budget; the LOAD-BEARING enforcement is the per-call \`timeout -k 30 280\` INSIDE each agy call (each model invocation is hard-bounded at ~310s by the shell)${geminiOverridden ? '' : ', and the budget covers both the first call and the retry'}:
+Pinned to ${geminiPrimaryModel}${geminiOverridden ? ' (operator override — no Helium retry)' : ' (default Neon High)'}. Run this EXACT command as ONE Bash invocation with a ${geminiOverridden ? '360000' : '660000'} ms timeout — it pipes the fenced diff into agy-review.sh, which stages the artifact in the per-run HOME (agy 1.1.1+ ignores stdin when \`-p\` also has a prompt), then tells \`agy\` to read that file before reviewing${trust === 'read-only' ? ' under a read-only permissions.allow/deny lockdown (reads explicitly allowed, writes/shell/network denied; auth is copied so the real ~/.gemini is untouched)' : ' under an auto permissions.allow/deny lockdown (reads explicitly allowed, writes/shell denied, network reads allowed; NO --dangerously-skip-permissions; auth is copied so the real ~/.gemini is untouched)'}. The timeout is the AGENT's Bash-tool budget; the LOAD-BEARING enforcement is the per-call \`timeout -k 30 280\` INSIDE each agy call (each model invocation is hard-bounded at ~310s by the shell)${geminiOverridden ? '' : ', and the budget covers both the first call and the retry'}:
   ${agyPipe(geminiPrimaryModel, 'gemini', agyFramingGemini)}${geminiOverridden ? '' : `
-If ${a.sessionDir}/gemini.md is empty after that call — OR non-empty but clearly NOT a review (e.g. the model claiming it received no content to review; an exit-0 non-review response slips the -s gate below, observed 2026-07-10) — run ONE Neon→Hydrogen retry (same command, model ${geminiFallbackModel}) so the panel keeps a Gemini voice. If unsure whether the output is a review, treat it as one — do NOT move it aside or retry (a mistaken mv would overwrite a valid Neon review with a Hydrogen one). In the CLEARLY-non-review case ONLY, first move the bad output aside so the -s gate opens and the attempt stays diagnosable — copy verbatim:
+If ${a.sessionDir}/gemini.md is empty after that call — OR non-empty but clearly NOT a review (e.g. the model claiming it received no content to review; an exit-0 non-review response slips the -s gate below, observed 2026-07-10) — run ONE Neon→Helium retry (same command, model ${geminiFallbackModel}) so the panel keeps a Gemini voice. If unsure whether the output is a review, treat it as one — do NOT move it aside or retry (a mistaken mv would overwrite a valid Neon review with a Helium one). In the CLEARLY-non-review case ONLY, first move the bad output aside so the -s gate opens and the attempt stays diagnosable — copy verbatim:
   mv -f ${shq(`${a.sessionDir}/gemini.md`)} ${shq(`${a.sessionDir}/gemini.attempt1.md`)}
 Then in either case run the retry — copy verbatim:
   [ -s ${shq(`${a.sessionDir}/gemini.md`)} ] || { ${agyPipe(geminiFallbackModel, 'gemini', agyFramingGemini)}; }`}
-If ${a.sessionDir}/gemini.md is still empty${geminiOverridden ? '' : ' (or still not a review) after the retry'}, set ran_ok=false with the reason from ${a.sessionDir}/gemini.err (an empty file means agy produced no review — auth/quota/capacity, or a read-only setup skip). Otherwise parse the output into findings${geminiOverridden ? '' : ' (note in your result if the Hydrogen retry produced them)'}.
+If ${a.sessionDir}/gemini.md is still empty${geminiOverridden ? '' : ' (or still not a review) after the retry'}, set ran_ok=false with the reason from ${a.sessionDir}/gemini.err (an empty file means agy produced no review — auth/quota/capacity, or a read-only setup skip). Otherwise parse the output into findings${geminiOverridden ? '' : ' (note in your result if the Helium retry produced them)'}.
 ${specNote}
 ${staticNote}`
 
