@@ -76,7 +76,7 @@ set -eu
 cat >/dev/null
 printf '%s\\n' "$2" >> "$MODEL_CALL_LOG"
 : > "$5"; : > "$6"
-if [ "$2" = gemini-4-hydrogen-high ] || [ "$NEON_RESULT" = review ]; then
+if [ "$2" = gemini-helium-high ] || [ "$NEON_RESULT" = review ]; then
   printf 'review findings\\n' > "$5"
 elif [ "$NEON_RESULT" = non-review ]; then
   printf 'No artifact received\\n' > "$5"
@@ -103,10 +103,10 @@ fi
       assert.match(calls['review:Grok'].prompt, /clearly NOT a review .* set ran_ok=false/);
     }
   }
-  const neon = 'gemini-4-neon-high', hydrogen = 'gemini-4-hydrogen-high';
-  await retryCase('empty', null, [neon, hydrogen]);
+  const neon = 'gemini-4-neon-high', helium = 'gemini-helium-high';
+  await retryCase('empty', null, [neon, helium]);
   await retryCase('review', null, [neon]);
-  await retryCase('non-review', null, [neon, hydrogen]);
+  await retryCase('non-review', null, [neon, helium]);
   await retryCase('empty', 'gemini-4-carbon-high', ['gemini-4-carbon-high']);
 
   const CLIS = ['Codex', 'Kiro', 'Gemini', 'Grok'];
@@ -124,7 +124,7 @@ fi
         const nativeCodex = name === 'Codex' && trust === 'auto' && ['commit', 'branch_diff', 'uncommitted'].includes(scopeType);
         assert.equal(prompt.includes('LARGE DIFF: you have up to 90 minutes'), !nativeCodex, `${name} ${scopeType} ${trust}: coverage note`);
         if (nativeCodex) assert(seen.logs.some(line => /cannot reach Codex/.test(line)), 'the missing coverage note must be logged');
-        if (name === 'Gemini') assert.equal(prompt.split(LIMIT.Gemini).length - 1, 2, 'the Hydrogen retry gets the same limit');
+        if (name === 'Gemini') assert.equal(prompt.split(LIMIT.Gemini).length - 1, 2, 'the Helium retry gets the same limit');
       }
       assert.match(calls['review:Claude'].prompt, /LARGE DIFF/);
       assert.deepEqual([...new Set(seen.caps)], [210 * 60000], 'the agent cap must outlast two Gemini attempts');
